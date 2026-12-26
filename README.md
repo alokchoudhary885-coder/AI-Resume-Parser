@@ -30,9 +30,10 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Run offline tests with no API key or quota usage.
+Install development dependencies before running the full offline suite. No API key is needed.
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -87,7 +88,34 @@ Dates stay as text to preserve partial dates and ongoing roles. Total experience
 
 Missing details default to null or empty lists. Status defaults to Unknown even when the work history is empty. Use Fresher or Experienced only when explicitly known. Unexpected fields are rejected at every level.
 
-`tests/test_resume_schema.py` covers nested errors, multiple records, missing information and JSON round trips. PDF reading, resume extraction and scoring remain future work.
+`tests/test_resume_schema.py` covers nested errors, multiple records, missing information and JSON round trips. Structured resume extraction and scoring remain future work.
+
+## Part 5 - Local PDF and DOCX text extraction
+
+Install the development requirements for the full test suite and fictional demo. This includes the runtime dependencies and ReportLab, which generates the searchable PDF fixture. Reading existing documents only requires the runtime dependencies.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m examples.demo_file_reader
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The demo regenerates `sample_resume.pdf` and `sample_resume.docx` in the reserved `data/resumes/fictional/` folder. Keep private documents outside this subfolder. It prints the cleaned text and character counts and writes `outputs/sample_pdf_text.txt` and `outputs/sample_docx_text.txt`. Tests build their own fixtures in temporary folders. No Gemini calls are made.
+
+### Reading an existing document
+
+```python
+from pathlib import Path
+from utils.file_reader import read_resume
+
+text = read_resume(Path("data/resumes/example.pdf"))
+```
+
+1. `read_resume` checks the path and selects the reader by the last extension, ignoring case.
+2. `read_pdf` uses pypdf to read selectable text in page order. `read_docx` uses python-docx to walk body paragraphs and tables in order. A vertical bar separates table cells.
+3. `clean_text` normalizes whitespace while retaining line breaks, Unicode and punctuation such as C++, C#, .NET and Node.js. The result is a string, ready for review.
+
+Missing files, unsupported formats, locked PDFs, damaged documents and empty results raise exceptions. Scans without selectable text may need optical character recognition (OCR), planned for later. In mixed PDFs, image-only pages are skipped. Multi-column PDFs can read out of order. Word headers, footers, text boxes and embedded images are outside the reader's scope. The reader does not interpret candidate details or score resumes.
 
 ## Privacy and contributions
 
