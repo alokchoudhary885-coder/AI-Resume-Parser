@@ -1,0 +1,19 @@
+AI Engineer
+Bengaluru, India | Hybrid | Full-time
+
+Our customer support team handles thousands of product questions each week.
+You will build a search assistant that helps support agents find reliable
+answers in product manuals and release notes.
+
+What you will do
+- Build a retrieval pipeline for product documentation.
+- Serve the assistant through a FastAPI endpoint.
+- Measure answer accuracy and latency on real support questions.
+
+What we are looking for
+- At least 2 years of experience building machine learning applications.
+- Strong Python and SQL skills, experience with FastAPI, and hands-on
+  knowledge of retrieval-augmented generation (RAG).
+- Bachelor's degree in computer science or equivalent practical experience.
+
+Experience with Docker and Google Cloud is a plus.

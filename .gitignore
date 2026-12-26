@@ -1,0 +1,54 @@
+# Local credentials and environment settings
+.env
+.env.*
+!.env.example
+*.pem
+credentials*.json
+service-account*.json
+
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Keep only the public sample in data. Generated results may contain private data.
+data/*
+!data/job_description.txt
+outputs/
+uploads/
+resumes/
+private/
+*.pdf
+*.doc
+*.docx
+*resume*.txt
+*resume*.json
+
+# Local secrets, key files and private candidate exports
+*.key
+*.p12
+*.pfx
+*.jks
+*.env
+.envrc
+*api_key*
+*api-key*
+*apikey*
+*password*
+*secret*
+*credentials*
+*.token
+.netrc
+id_rsa*
+id_ed25519*
+.streamlit/secrets.toml
+data/resumes/
+candidates/
+*.csv
+*.xlsx
+*.rtf
+*.odt
+*.log
