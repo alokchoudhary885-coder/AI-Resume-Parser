@@ -65,6 +65,30 @@ Expected structure
 }
 ```
 
+## Part 4 - Nested resume models
+
+Run the fictional demo offline from the repository root. It needs no API key.
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.demo_resume
+```
+
+`examples/demo_resume.py` builds a validated resume, prints four-space JSON and writes `outputs/resume.json`. The demo replaces that generated file each time. The job parser and its output are independent.
+
+`schemas/resume_schema.py` defines a Resume with three collections of nested records.
+
+| Field | Item model | Example |
+| --- | --- | --- |
+| experiences | Experience | Employer, role, duration in whole months and skills used |
+| education | Education | Degree, institution, specialization and graduation year |
+| projects | Project | Project name, description and technologies |
+
+Dates stay as text to preserve partial dates and ongoing roles. Total experience is reported in years and can be fractional. Durations and totals must be nonnegative and are not inferred from dates. Phone numbers are strings to preserve leading zeros and country codes.
+
+Missing details default to null or empty lists. Status defaults to Unknown even when the work history is empty. Use Fresher or Experienced only when explicitly known. Unexpected fields are rejected at every level.
+
+`tests/test_resume_schema.py` covers nested errors, multiple records, missing information and JSON round trips. PDF reading, resume extraction and scoring remain future work.
+
 ## Privacy and contributions
 
 Keep credentials in the local environment and private resumes under `data/resumes/`. Use only synthetic or public examples in versioned files. Review staged changes before committing. Run the offline suite, update documentation where needed and use conventional commits.
