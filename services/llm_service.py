@@ -55,12 +55,20 @@ def _api_error_message(error: errors.APIError) -> str:
 
 
 def generate_response(
-    system_prompt: str, user_prompt: str, *, response_json_schema: dict | None = None
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    response_json_schema: dict | None = None,
+    timeout_ms: int | None = None,
 ) -> str:
     """Send separate instructions and user content, then return plain text."""
     client = get_client()
     model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
     config = types.GenerateContentConfig(system_instruction=system_prompt)
+    if timeout_ms is not None:
+        config.http_options = types.HttpOptions(
+            timeout=timeout_ms, retry_options=types.HttpRetryOptions(attempts=1)
+        )
     # Plain text remains the default for the original connection test.
     if response_json_schema is not None:
         config.response_mime_type = "application/json"
@@ -71,7 +79,10 @@ def generate_response(
             contents=user_prompt,
             config=config,
         )
-        text = (response.text or "").strip()
+        text = getattr(response, "text", None)
+        if text is not None and not isinstance(text, str):
+            raise GeminiError("Gemini returned an invalid text response.")
+        text = (text or "").strip()
     except errors.APIError as error:
         status = f" (HTTP {error.code})" if isinstance(error.code, int) else ""
         raise GeminiError(_api_error_message(error) + status) from None

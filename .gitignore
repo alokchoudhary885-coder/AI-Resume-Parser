@@ -25,6 +25,7 @@ private/
 *.doc
 *.docx
 *resume*.txt
+!/prompts/resume_prompt.txt
 *resume*.json
 
 # Local secrets, key files and private candidate exports

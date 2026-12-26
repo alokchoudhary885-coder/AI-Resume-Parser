@@ -1,6 +1,6 @@
 # AI Resume Evaluator
 
-The job description parser converts a plain-text job posting into six validated JSON fields using Gemini. Separating mandatory skills from preferences makes it easier to review requirements consistently. Resume parsing, scoring and a frontend are planned.
+The job description parser converts a plain-text job posting into six validated JSON fields using Gemini. Separating mandatory skills from preferences makes it easier to review requirements consistently. The resume parser extracts nested candidate records. Matching, scoring and a frontend are planned.
 
 ## Architecture and workflow
 
@@ -88,7 +88,7 @@ Dates stay as text to preserve partial dates and ongoing roles. Total experience
 
 Missing details default to null or empty lists. Status defaults to Unknown even when the work history is empty. Use Fresher or Experienced only when explicitly known. Unexpected fields are rejected at every level.
 
-`tests/test_resume_schema.py` covers nested errors, multiple records, missing information and JSON round trips. Structured resume extraction and scoring remain future work.
+`tests/test_resume_schema.py` covers nested errors, multiple records, missing information and JSON round trips. Part 6 reuses these models for structured extraction.
 
 ## Part 5 - Local PDF and DOCX text extraction
 
@@ -116,6 +116,47 @@ text = read_resume(Path("data/resumes/example.pdf"))
 3. `clean_text` normalizes whitespace while retaining line breaks, Unicode and punctuation such as C++, C#, .NET and Node.js. The result is a string, ready for review.
 
 Missing files, unsupported formats, locked PDFs, damaged documents and empty results raise exceptions. Scans without selectable text may need optical character recognition (OCR), planned for later. In mixed PDFs, image-only pages are skipped. Multi-column PDFs can read out of order. Word headers, footers, text boxes and embedded images are outside the reader's scope. The reader does not interpret candidate details or score resumes.
+
+## Part 6 - Structured resume extraction
+
+Run the full offline test suite with the development dependencies installed. For a live demo configure GEMINI_API_KEY as above, then run
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.demo_resume_parser
+```
+
+The demo creates a fresh fictional Part 5 PDF in a temporary folder. It sends only the extracted sample text, schema and system instructions to Gemini. One run requests one generation and may consume quota. Successful runs print formatted JSON and write `outputs/parsed_resume.json`. The Part 4 example remains in `outputs/resume.json`. Check the exit code and stderr before trusting an existing file after a failure.
+
+### Architecture
+
+1. `parse_resume_file(path)` in `parsers/resume_parser.py` delegates PDF or DOCX validation, reading and cleaning to `read_resume`. For text that is already available, call `parse_resume(text)` directly.
+2. `prompts/resume_prompt.txt` defines extraction rules. Resume content goes in a separate untrusted user message. The model is instructed to ignore embedded requests, keep jobs separate, exclude academic projects from employment and count overlapping months once.
+3. The shared Gemini service requests application/json using an expanded version of the Resume schema. Nested Experience, Education and Project objects appear in arrays. The resume request allows 120 seconds with no automatic retries. A server can still return HTTP 504 earlier.
+4. Pydantic validates JSON locally, including nested field types, nonnegative durations, unknown fields and status. Missing scalar facts use null, lists use [] and missing experience status stays Unknown.
+
+Illustrative output for a short fictional entry, independent of live API results
+
+```json
+{
+    "name": "Alex Example",
+    "email": null,
+    "phone": null,
+    "address": null,
+    "total_experience_years": null,
+    "experience_status": "Unknown",
+    "skills": ["Python"],
+    "experiences": [],
+    "education": [],
+    "projects": [
+        {"project_name": "Lab demo", "description": null, "technologies_used": ["Python"]}
+    ],
+    "certifications": []
+}
+```
+
+The unit tests mock Gemini. Check live values against the source, especially dates, overlapping jobs and skill attribution. Validation does not prove factual accuracy or prevent every prompt injection. There is no scoring or matching.
+
+**Privacy:** Both parser entry points transmit resume text to Gemini. Use only documents you have permission to process externally. Keep private files and extracted JSON out of logs and version control. Use the Part 5 reader alone for local extraction.
 
 ## Privacy and contributions
 
