@@ -16,17 +16,17 @@ class JobDescription(BaseModel):
 
     role: NonBlankText = Field(description="Job title advertised by the employer.")
     required_skills: list[NonBlankText] = Field(
-        min_length=1, description="Skills the candidate must have."
+        description="Skills the candidate must have."
     )
     preferred_skills: list[NonBlankText] = Field(
         default_factory=list, description="Additional skills that are nice to have."
     )
-    minimum_experience: int = Field(
-        ge=0, description="Minimum relevant experience in whole years, including zero."
+    minimum_experience: int | None = Field(
+        ge=0, description="Minimum relevant experience in whole years, or null if unknown."
     )
     educational_requirements: list[NonBlankText] = Field(
         default_factory=list, description="Stated education or equivalent qualifications."
     )
     responsibilities: list[NonBlankText] = Field(
-        min_length=1, description="Main tasks the employee will perform."
+        description="Main tasks the employee will perform."
     )

@@ -39,7 +39,6 @@ def test_missing_required_field(job_data, field):
     "field, value",
     [
         ("role", "   "),
-        ("required_skills", []),
         ("required_skills", "Python"),
         ("required_skills", ["Python", " "]),
         ("preferred_skills", [""]),
@@ -48,7 +47,6 @@ def test_missing_required_field(job_data, field):
         ("minimum_experience", "2"),
         ("minimum_experience", True),
         ("educational_requirements", [" "]),
-        ("responsibilities", []),
         ("responsibilities", [""]),
         ("unexpected_field", "typo"),
     ],
@@ -58,3 +56,8 @@ def test_invalid_field(job_data, field, value):
     with pytest.raises(ValidationError) as error:
         JobDescription(**job_data)
     assert error.value.errors()[0]["loc"][0] == field
+
+@pytest.mark.parametrize("field", ["required_skills", "responsibilities"])
+def test_unspecified_lists_can_be_empty(job_data, field):
+    job_data[field] = []
+    assert getattr(JobDescription(**job_data), field) == []

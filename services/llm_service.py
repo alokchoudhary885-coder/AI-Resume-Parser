@@ -54,15 +54,22 @@ def _api_error_message(error: errors.APIError) -> str:
     return "Gemini API request failed. Check the request or try again later."
 
 
-def generate_response(system_prompt: str, user_prompt: str) -> str:
+def generate_response(
+    system_prompt: str, user_prompt: str, *, response_json_schema: dict | None = None
+) -> str:
     """Send separate instructions and user content, then return plain text."""
     client = get_client()
     model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+    config = types.GenerateContentConfig(system_instruction=system_prompt)
+    # Plain text remains the default for the original connection test.
+    if response_json_schema is not None:
+        config.response_mime_type = "application/json"
+        config.response_json_schema = response_json_schema
     try:
         response = client.models.generate_content(
             model=model,
             contents=user_prompt,
-            config=types.GenerateContentConfig(system_instruction=system_prompt),
+            config=config,
         )
         text = (response.text or "").strip()
     except errors.APIError as error:
