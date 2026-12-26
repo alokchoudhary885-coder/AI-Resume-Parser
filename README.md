@@ -1,6 +1,6 @@
 # AI Resume Evaluator
 
-The job description parser converts a plain-text job posting into six validated JSON fields using Gemini. Separating mandatory skills from preferences makes it easier to review requirements consistently. The resume parser extracts nested candidate records. Matching, scoring and a frontend are planned.
+The job description parser converts a plain-text job posting into six validated JSON fields using Gemini. Separating mandatory skills from preferences makes it easier to review requirements consistently. The resume parser extracts nested candidate records. Part 7 compares those records with job requirements using evidence-backed semantic matching. Scoring and a frontend are not implemented.
 
 ## Architecture and workflow
 
@@ -154,9 +154,26 @@ Illustrative output for a short fictional entry, independent of live API results
 }
 ```
 
-The unit tests mock Gemini. Check live values against the source, especially dates, overlapping jobs and skill attribution. Validation does not prove factual accuracy or prevent every prompt injection. There is no scoring or matching.
+The unit tests mock Gemini. Check live values against the source, especially dates, overlapping jobs and skill attribution. Validation does not prove factual accuracy or prevent every prompt injection. There is no scoring.
 
 **Privacy:** Both parser entry points transmit resume text to Gemini. Use only documents you have permission to process externally. Keep private files and extracted JSON out of logs and version control. Use the Part 5 reader alone for local extraction.
+
+## Part 7 - Evidence-based semantic matching
+
+Generate both parsed inputs first. Check the saved job against the current posting, then run the matching demo.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m examples.demo_matching
+~~~
+
+The demo validates outputs/job.json and outputs/parsed_resume.json. A newer job description or a mismatch in role or skills triggers a warning on stderr. This is a heuristic. Matching still uses the saved job. Run main.py separately to refresh it if necessary. Each live command may consume Gemini quota.
+
+- Exact matches use the same term. Semantic matching also recognizes equivalent terms like ML and Machine Learning, NLP and Natural Language Processing, JS and JavaScript, or Postgres and PostgreSQL. Java and JavaScript remain distinct.
+- Gemini receives the job and selected qualifications. The service excludes contact fields, employers, institutions, graduation year and overall experience totals. It masks repeated identifiers in free text. This cannot guarantee anonymity. Inspect free text before transmitting it.
+- The response groups required skills, preferred skills, education and responsibilities by Matched, Partial Match, Not Found and Unclear. Not Found means missing evidence. It says nothing about undocumented abilities.
+- Local checks verify job requirement coverage, status groups, citation paths, literal quotes and selected skill boundaries. Project and certification evidence stay separate from employment. A real quotation can still be irrelevant. Review the explanations and citations manually.
+- Only cited professional periods count. Overlapping months are merged. Incomplete dates use the longest stated duration as a conservative estimate. Relevance and time spent on specific duties need human review, especially when only a role title is cited.
+- Successful runs print JSON to stdout and save outputs/matching_result.json. No rating, percentage, ranking or hiring decision is produced. Document text is untrusted and prompt instructions alone cannot prevent every injection attempt.
 
 ## Privacy and contributions
 
