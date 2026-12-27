@@ -183,6 +183,33 @@ The demo validates outputs/job.json and outputs/parsed_resume.json. A newer job 
 - Only cited professional periods count. Overlapping months are merged. When some dates are missing, the conservative lower bound is the larger of the merged dated history and the longest undated role. Reversed or future dates require review. Relevance and time spent on specific duties need human review, especially when only a role title is cited.
 - Successful runs print JSON to stdout and save outputs/matching_result.json. No rating, percentage, ranking or hiring decision is produced. Document text is untrusted and prompt instructions alone cannot prevent every injection attempt.
 
+## Part 8 - Compact coverage summary
+
+Run the following command after Part 7 using the same saved job and resume.
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.demo_scoring
+```
+
+The demo validates `outputs/job.json`, `outputs/parsed_resume.json` and
+`outputs/matching_result.json` and checks the saved requirements and citations.
+It prints only JSON and saves the same summary to `outputs/final_evaluation.json`.
+Scoring runs offline. Keep both reports private. The last field, `candidate_details`,
+contains contact information and reported total experience. Neither affects scoring.
+
+Required skills carry 40%, preferred skills 10%, relevant experience 25%,
+responsibilities 15% and education 10%. Each category averages full matches (1),
+partial matches (0.5), missing evidence (0) and unclear evidence (0 pending review).
+Empty categories and absent or zero experience minimums are excluded. The remaining
+weights scale to 100%. No applicable requirements returns 0. Required skills take
+priority over duplicates. Listed education options count once using the best match.
+
+Only full matches and missing evidence appear in the compact lists. Check
+`matching_result.json` for partial and unclear evidence. Experience and education
+use null for partial, unclear or inapplicable requirements. Coverage is rounded to
+two decimals before rating. Excellent starts at 90, Very Good at 75, Good at 60,
+Bad at 40 and Very Bad covers lower scores. HR retains all hiring decisions.
+
 ## Privacy and contributions
 
 Keep credentials in the local environment and private resumes under `data/resumes/`. Use only synthetic or public examples in versioned files. Review staged changes before committing. Run the offline suite, update documentation where needed and use conventional commits.
