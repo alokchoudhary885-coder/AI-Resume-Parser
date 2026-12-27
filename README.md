@@ -115,7 +115,7 @@ text = read_resume(Path("data/resumes/example.pdf"))
 2. `read_pdf` uses pypdf to read selectable text in page order. `read_docx` uses python-docx to walk body paragraphs and tables in order. A vertical bar separates table cells.
 3. `clean_text` normalizes whitespace while retaining line breaks, Unicode and punctuation such as C++, C#, .NET and Node.js. The result is a string, ready for review.
 
-Missing files, unsupported formats, locked PDFs, damaged documents and empty results raise exceptions. Scans without selectable text may need optical character recognition (OCR), planned for later. In mixed PDFs, image-only pages are skipped. Multi-column PDFs can read out of order. Word headers, footers, text boxes and embedded images are outside the reader's scope. The reader does not interpret candidate details or score resumes.
+Missing files, unsupported formats, locked PDFs, damaged documents and empty results raise exceptions. Mixed PDFs can contain photos. Image-only pages yield no text and there is no OCR. Multi-column PDFs can read out of order. Word headers and footers are included, but text boxes and embedded images may be missed.
 
 ## Part 6 - Structured resume extraction
 
@@ -129,7 +129,7 @@ The demo creates a fresh fictional Part 5 PDF in a temporary folder. It sends on
 
 ### Architecture
 
-1. `parse_resume_file(path)` in `parsers/resume_parser.py` delegates PDF or DOCX validation, reading and cleaning to `read_resume`. For text that is already available, call `parse_resume(text)` directly.
+1. `parse_resume_file(path)` validates file contents and extracted text locally. For text that is already available, `parse_resume(text)` applies the same resume content checks.
 2. `prompts/resume_prompt.txt` defines extraction rules. Resume content goes in a separate untrusted user message. The model is instructed to ignore embedded requests, keep jobs separate, exclude academic projects from employment and count overlapping months once.
 3. The shared Gemini service requests application/json using an expanded version of the Resume schema. Nested Experience, Education and Project objects appear in arrays. The resume request allows 120 seconds with no automatic retries. A server can still return HTTP 504 earlier.
 4. Pydantic validates JSON locally, including nested field types, nonnegative durations, unknown fields and status. Missing scalar facts use null, lists use [] and missing experience status stays Unknown.
@@ -209,6 +209,42 @@ Only full matches and missing evidence appear in the compact lists. Check
 use null for partial, unclear or inapplicable requirements. Coverage is rounded to
 two decimals before rating. Excellent starts at 90, Very Good at 75, Good at 60,
 Bad at 40 and Very Bad covers lower scores. HR retains all hiring decisions.
+
+## Part 8.1 - Validate uploads before Gemini
+
+Use a fresh set for each upload session. Pass the same set for each file in that session.
+The example makes a Gemini request only for an accepted, unique resume.
+
+```python
+import json
+from parsers.resume_parser import process_resume_file
+
+seen = set()
+skipped = []
+result = process_resume_file("data/resumes/example.pdf", seen)
+if isinstance(result, dict):
+    skipped.append(result)
+    print(json.dumps(result))
+else:
+    resume = result  # Validated Resume for matching
+```
+
+Invalid files return a separate record such as
+`{"file":"resume.png","status":"Skipped","reason":"Unsupported image format"}`.
+Originals stay untouched. The existing `parse_resume_file(path, seen=seen)` API
+raises on invalid input. Gemini errors still propagate separately.
+
+- Configure limits in `utils/file_reader.py`. Defaults are 5 MiB per file, 50 PDF
+  pages, 100,000 text characters, 500 Word archive entries and 25 MiB for expanded
+  Word contents or PDF stream decoding work per stream. Signatures and document
+  structure must match the PDF or DOCX extension.
+- Short text (fewer than 25 letters), invoice or receipt headings, and fewer than
+  two resume indicators trigger manual review. These English keyword checks can
+  miss unusual layouts or languages. Freshers can qualify through skills and education.
+- SHA-256 compares the file bytes and normalized full text, ignoring case,
+  whitespace and common list separators. Formatting differences that change
+  extracted words can prevent a match. Hashes stay in memory. An attempted
+  request counts for that session even if Gemini fails.
 
 ## Privacy and contributions
 

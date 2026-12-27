@@ -6,7 +6,9 @@ from pydantic import ValidationError
 
 from schemas.resume_schema import Resume
 from services.llm_service import generate_response
-from utils.file_reader import read_resume
+from utils.file_reader import (
+    InvalidResume, extract_text, is_duplicate, validate_file, validate_resume_text,
+)
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "resume_prompt.txt"
 
@@ -35,9 +37,11 @@ def _response_schema() -> dict:
 
 def parse_resume(resume_text: str) -> Resume:
     """Send untrusted text separately from extraction instructions."""
-    if not isinstance(resume_text, str) or not resume_text.strip():
-        raise ValueError("Resume text is empty or invalid.")
+    validate_resume_text(resume_text)
+    return _request_resume(resume_text)
 
+
+def _request_resume(resume_text: str) -> Resume:
     prompt = PROMPT_PATH.read_text(encoding="utf-8").strip()
     if not prompt:
         raise ValueError("Resume system prompt is empty.")
@@ -62,6 +66,30 @@ def parse_resume(resume_text: str) -> Resume:
     return resume
 
 
-def parse_resume_file(file_path: str | Path) -> Resume:
-    """Read and clean once using Part 5 before making one generation request."""
-    return parse_resume(read_resume(file_path))
+def _prepare_file(file_path: str | Path, seen: set[str] | None) -> str:
+    """Validate and fingerprint the same bytes before sending extracted text."""
+    data = validate_file(file_path)
+    text = extract_text(data)
+    validate_resume_text(text)
+    if seen is not None and is_duplicate(data, text, seen):
+        raise InvalidResume("Duplicate resume")
+    return text
+
+
+def parse_resume_file(file_path: str | Path, *, seen: set[str] | None = None) -> Resume:
+    return _request_resume(_prepare_file(file_path, seen))
+
+
+def process_resume_file(file_path: str | Path, seen: set[str]) -> Resume | dict:
+    """Return a separate skip record for bad uploads. API errors still propagate."""
+    try:
+        text = _prepare_file(file_path, seen)
+    except InvalidResume as error:
+        reason = str(error)
+    except PermissionError:
+        reason = "Password-protected or inaccessible document"
+    except OSError:
+        reason = "Resume file unavailable"
+    else:
+        return _request_resume(text)
+    return {"file": Path(file_path).name, "status": "Skipped", "reason": reason}

@@ -1,14 +1,25 @@
 """Extract resume text locally without sending documents to any service."""
 
+import hashlib
+import re
+import unicodedata
+from io import BytesIO
 from pathlib import Path
-from zipfile import BadZipFile
+from zipfile import ZipFile
 
 from docx import Document
-from docx.opc.exceptions import PackageNotFoundError
 from docx.text.paragraph import Paragraph
-from lxml.etree import XMLSyntaxError
-from pypdf import PdfReader
-from pypdf.errors import DependencyError, PyPdfError
+from pypdf import PdfReader, apply_configuration
+
+MAX_FILE_BYTES = 5 * 1024 * 1024
+MAX_EXPANDED_BYTES = 25 * 1024 * 1024
+MAX_DOCX_ENTRIES = 500
+MAX_PAGES = 50
+MAX_TEXT_CHARS = 100_000
+
+
+class InvalidResume(ValueError):
+    """A short local validation reason safe to return to the uploader."""
 
 
 def clean_text(text: str) -> str:
@@ -21,31 +32,63 @@ def clean_text(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def _file(file_path: str | Path) -> Path:
-    """Check the path before passing it to a document library."""
+def validate_file(file_path: str | Path) -> bytes:
+    """Read a bounded snapshot. The format-specific readers verify its structure."""
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"Resume file not found: {path.name}")
     if not path.is_file():
         raise IsADirectoryError("Expected a resume file, not a directory.")
-    return path
+    extension = path.suffix.lower()
+    if extension in {".jpg", ".jpeg", ".png", ".webp"}:
+        raise InvalidResume("Unsupported image format")
+    if extension not in {".pdf", ".docx"}:
+        raise InvalidResume("Unsupported resume format. Use .pdf or .docx.")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_FILE_BYTES + 1)
+    if not data:
+        raise InvalidResume("Empty file")
+    if len(data) > MAX_FILE_BYTES:
+        raise InvalidResume("File exceeds size limit")
+    if data.startswith(bytes.fromhex("D0 CF 11 E0 A1 B1 1A E1")):
+        raise InvalidResume("Password-protected or unsupported Office document")
+    signature = b"%PDF-" if extension == ".pdf" else b"PK\x03\x04"
+    if not data.startswith(signature):
+        raise InvalidResume("File format mismatch or corrupt document")
+    return data
 
 
 def read_pdf(file_path: str | Path) -> str:
     """Read selectable text in page order, skipping pages without text."""
-    path = _file(file_path)
+    return _pdf_text(validate_file(file_path))
+
+
+@apply_configuration(
+    stream_decoding_work_maximum_length=MAX_EXPANDED_BYTES,
+    zlib_maximum_output_length=MAX_EXPANDED_BYTES,
+    page_tree_maximum_entries=MAX_PAGES * 3,
+)
+def _pdf_text(data: bytes) -> str:
     try:
-        with path.open("rb") as stream:
-            reader = PdfReader(stream)
-            if reader.is_encrypted:
-                raise PermissionError("Password-protected PDF. Provide an unlocked copy.")
-            pages = [page.extract_text() or "" for page in reader.pages]
-    except (PyPdfError, DependencyError, ValueError, KeyError, IndexError, TypeError) as exc:
-        raise ValueError("Cannot read PDF. The file may be corrupt or invalid.") from exc
+        reader = PdfReader(BytesIO(data), strict=True)
+        if reader.is_encrypted:
+            raise PermissionError("Password-protected PDF. Provide an unlocked copy.")
+        if reader.root_object["/Pages"]["/Count"] > MAX_PAGES or len(reader.pages) > MAX_PAGES:
+            raise InvalidResume("PDF exceeds page limit")
+        pages = []
+        for page in reader.pages:
+            pages.append(page.extract_text() or "")
+            if sum(map(len, pages)) > MAX_TEXT_CHARS:
+                raise InvalidResume("PDF exceeds text limit")
+    except (InvalidResume, PermissionError):
+        raise
+    except Exception as exc:
+        # Document libraries can raise different errors for malformed objects.
+        raise InvalidResume("Cannot read PDF. The file may be corrupt or invalid.") from exc
 
     text = clean_text("\n\n".join(pages))
     if not text:
-        raise ValueError("No extractable PDF text. A scan or image-only PDF may require OCR.")
+        raise InvalidResume("No extractable PDF text. Manual review required (no OCR).")
     return text
 
 
@@ -72,26 +115,80 @@ def _blocks(container):
 
 
 def read_docx(file_path: str | Path) -> str:
-    """Read Word body paragraphs and tables in their original order."""
-    path = _file(file_path)
+    return _docx_text(validate_file(file_path))
+
+
+def _docx_text(data: bytes) -> str:
+    """Check the Word package before expanding its paragraphs and tables."""
     try:
-        with path.open("rb") as stream:
-            document = Document(stream)
-            text = clean_text("\n".join(_blocks(document)))
-    except (BadZipFile, PackageNotFoundError, XMLSyntaxError, KeyError,
-            ValueError, IndexError, RuntimeError) as exc:
-        raise ValueError("Cannot read DOCX. The file may be corrupt or invalid.") from exc
+        with ZipFile(BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_DOCX_ENTRIES or sum(e.file_size for e in entries) > MAX_EXPANDED_BYTES:
+                raise InvalidResume("DOCX exceeds extraction limits")
+            if any(e.flag_bits & 1 for e in entries):
+                raise InvalidResume("Password-protected DOCX")
+            if not {"[Content_Types].xml", "word/document.xml"} <= set(archive.namelist()):
+                raise InvalidResume("Invalid or corrupt DOCX package")
+            if archive.testzip() is not None:
+                raise InvalidResume("Corrupt DOCX archive")
+        document = Document(BytesIO(data))
+        parts = []
+        for section in document.sections:
+            for area in (section.header, section.first_page_header, section.even_page_header,
+                         section.footer, section.first_page_footer, section.even_page_footer):
+                if not area.is_linked_to_previous:
+                    parts.extend(_blocks(area))
+        parts.extend(_blocks(document))
+        text = clean_text("\n".join(parts))
+    except InvalidResume:
+        raise
+    except Exception as exc:
+        raise InvalidResume("Cannot read DOCX. The file may be corrupt or invalid.") from exc
     if not text:
-        raise ValueError("No extractable text in the DOCX document.")
+        raise InvalidResume("No extractable DOCX text. Manual review required.")
+    if len(text) > MAX_TEXT_CHARS:
+        raise InvalidResume("DOCX exceeds text limit")
     return text
 
 
 def read_resume(file_path: str | Path) -> str:
-    """Select a reader using the final, case-insensitive filename extension."""
-    path = _file(file_path)
-    extension = path.suffix.lower()
-    if extension == ".pdf":
-        return read_pdf(path)
-    if extension == ".docx":
-        return read_docx(path)
-    raise ValueError("Unsupported resume format. Use .pdf or .docx.")
+    """Extract text locally, including short documents for manual inspection."""
+    return extract_text(validate_file(file_path))
+
+
+def extract_text(data: bytes) -> str:
+    return _pdf_text(data) if data.startswith(b"%PDF-") else _docx_text(data)
+
+
+def is_duplicate(data: bytes, text: str, seen: set[str]) -> bool:
+    """Remember both file and normalized content hashes for this session only."""
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    # Word tables use bars where a PDF skill list may use commas.
+    normalized = re.sub(r"\s+\|\s+|,\s+", " ", normalized)
+    normalized = " ".join(normalized.split())
+    file_hash = hashlib.sha256(data).hexdigest()
+    text_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    duplicate = file_hash in seen or text_hash in seen
+    seen.update((file_hash, text_hash))
+    return duplicate
+
+
+def validate_resume_text(text: str) -> None:
+    """Require two independent signals, without requiring employment history."""
+    if not isinstance(text, str) or not text.strip():
+        raise InvalidResume("Resume text is empty or invalid.")
+    if len(text) > MAX_TEXT_CHARS:
+        raise InvalidResume("Resume exceeds text limit")
+    if sum(c.isalpha() for c in text) < 25:
+        raise InvalidResume("Manual review required: insufficient readable text")
+    indicators = (
+        r"\S{1,64}@[\w.-]{1,255}\.\w+|\b\d[\d ().+-]{7,22}\d\b",
+        r"\b(skills?|technologies|expertise|competencies|tech stack)\b",
+        r"\b(education|academic[s]?|degree|university|college|b\.?tech|bca|bsc|msc|bachelor|master)\b",
+        r"\b(experience|employment|internships?|work history|fresher)\b",
+        r"\b(projects?|portfolio)\b",
+        r"\b(certifications?|certificates?|credentials)\b",
+    )
+    signals = sum(bool(re.search(pattern, text, re.I)) for pattern in indicators)
+    if signals < 2 or re.search(r"(?im)^[ \t]*(?:tax )?(invoice|receipt|payment receipt)\b", text):
+        raise InvalidResume("Manual review required: possible unrelated document")
