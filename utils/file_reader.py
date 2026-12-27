@@ -160,16 +160,22 @@ def extract_text(data: bytes) -> str:
     return _pdf_text(data) if data.startswith(b"%PDF-") else _docx_text(data)
 
 
-def is_duplicate(data: bytes, text: str, seen: set[str]) -> bool:
-    """Remember both file and normalized content hashes for this session only."""
+def is_duplicate(data: bytes | None, text: str | None, seen: set[str]) -> bool:
+    """Check bytes before extraction and normalized text afterwards, or both together."""
+    if data is not None:
+        file_hash = hashlib.sha256(data).hexdigest()
+        if file_hash in seen:
+            return True
+        seen.add(file_hash)
+    if text is None:
+        return False
     normalized = unicodedata.normalize("NFKC", text).casefold()
     # Word tables use bars where a PDF skill list may use commas.
     normalized = re.sub(r"\s+\|\s+|,\s+", " ", normalized)
     normalized = " ".join(normalized.split())
-    file_hash = hashlib.sha256(data).hexdigest()
     text_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-    duplicate = file_hash in seen or text_hash in seen
-    seen.update((file_hash, text_hash))
+    duplicate = text_hash in seen
+    seen.add(text_hash)
     return duplicate
 
 

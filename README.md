@@ -246,6 +246,60 @@ raises on invalid input. Gemini errors still propagate separately.
   extracted words can prevent a match. Hashes stay in memory. An attempted
   request counts for that session even if Gemini fails.
 
+## Part 9 - Multiple resumes for one job
+
+Install the development requirements for the fictional PDF and DOCX generator.
+The default demo mocks Gemini and uses real extraction, validation, matching
+checks and scoring. It creates five fictional resumes, one copy and one PNG in
+a temporary folder. It never reads your private resume folder.
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.demo_batch
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The optional live demo uses the same fictional inputs and requires a configured
+Gemini key. A successful run can use 11 requests, one job parse and two requests
+per unique resume. Both demos replace the local batch reports and print only
+the counts. Save previous reports elsewhere first if you need them.
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.demo_batch --live
+```
+
+### Using your own files
+
+Keep a validated job in `outputs/job.json` and place resumes directly under
+`data/resumes/incoming/`, for example `first.pdf` and `second.docx`. The following
+code makes live requests for accepted resumes. Only use files you have permission
+to send to Gemini.
+
+```python
+from pathlib import Path
+from schemas.job_schema import JobDescription
+from services.batch_processor import process_resumes, save_batch
+
+job = JobDescription.model_validate_json(Path("outputs/job.json").read_bytes())
+folder = Path("data/resumes/incoming")
+files = sorted(path for path in folder.iterdir() if path.is_file())
+batch = process_resumes(job, files)
+save_batch(batch)
+```
+
+The job is loaded once. Each batch tracks duplicates independently. Identical file
+bytes skip extraction. Different files with the same normalized text skip Gemini.
+Processing is sequential, with no automatic retries. One failed file does not
+stop the next. Each file counts once, and no score triggers a hiring decision.
+
+| Private report under `outputs/` | Contents |
+| --- | --- |
+| `batch_results.json` | Compact five-field summaries in successful input order |
+| `batch_evidence.json` | Filename and detailed matching evidence in the same order |
+| `skipped_resumes.json` | Invalid files and duplicates with reasons |
+| `review_required.json` | Files flagged by local text checks before Gemini |
+| `failed_resumes.json` | Processing errors including HTTP 429 and 504 |
+| `batch_summary.json` | Total, processed, duplicates, invalid, manual review and failed counts |
+
 ## Privacy and contributions
 
 Keep credentials in the local environment and private resumes under `data/resumes/`. Use only synthetic or public examples in versioned files. Review staged changes before committing. Run the offline suite, update documentation where needed and use conventional commits.

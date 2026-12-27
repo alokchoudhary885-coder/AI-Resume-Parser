@@ -69,9 +69,11 @@ def _request_resume(resume_text: str) -> Resume:
 def _prepare_file(file_path: str | Path, seen: set[str] | None) -> str:
     """Validate and fingerprint the same bytes before sending extracted text."""
     data = validate_file(file_path)
+    if seen is not None and is_duplicate(data, None, seen):
+        raise InvalidResume("Duplicate resume")
     text = extract_text(data)
     validate_resume_text(text)
-    if seen is not None and is_duplicate(data, text, seen):
+    if seen is not None and is_duplicate(None, text, seen):
         raise InvalidResume("Duplicate resume")
     return text
 
