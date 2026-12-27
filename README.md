@@ -160,6 +160,14 @@ The unit tests mock Gemini. Check live values against the source, especially dat
 
 ## Part 7 - Evidence-based semantic matching
 
+Call `match_job_resume(job, resume)` with validated `JobDescription` and `Resume` objects.
+The shared Gemini client requests JSON using the Pydantic schema. Each comparison includes
+the original requirement, status, explanation and, when supported, an exact quote and
+source path such as `experiences[0].responsibilities[0]`. Pydantic checks status groups
+even when reloading a saved result. The service also checks citations against the inputs.
+Remove contact information from the posting before running the demo. Detected contact
+details block the request so the original requirement text can be preserved.
+
 Generate both parsed inputs first. Check the saved job against the current posting, then run the matching demo.
 
 ~~~powershell
@@ -171,8 +179,8 @@ The demo validates outputs/job.json and outputs/parsed_resume.json. A newer job 
 - Exact matches use the same term. Semantic matching also recognizes equivalent terms like ML and Machine Learning, NLP and Natural Language Processing, JS and JavaScript, or Postgres and PostgreSQL. Java and JavaScript remain distinct.
 - Gemini receives the job and selected qualifications. The service excludes contact fields, employers, institutions, graduation year and overall experience totals. It masks repeated identifiers in free text. This cannot guarantee anonymity. Inspect free text before transmitting it.
 - The response groups required skills, preferred skills, education and responsibilities by Matched, Partial Match, Not Found and Unclear. Not Found means missing evidence. It says nothing about undocumented abilities.
-- Local checks verify job requirement coverage, status groups, citation paths, literal quotes and selected skill boundaries. Project and certification evidence stay separate from employment. A real quotation can still be irrelevant. Review the explanations and citations manually.
-- Only cited professional periods count. Overlapping months are merged. Incomplete dates use the longest stated duration as a conservative estimate. Relevance and time spent on specific duties need human review, especially when only a role title is cited.
+- Local checks verify job requirement coverage, status groups, citation paths, literal quotes and selected skill boundaries. Project and certification evidence stay separate from employment. For example, SQL inside MySQL alone is insufficient. A real quotation can still be irrelevant. Review the explanations and citations manually.
+- Only cited professional periods count. Overlapping months are merged. When some dates are missing, the conservative lower bound is the larger of the merged dated history and the longest undated role. Reversed or future dates require review. Relevance and time spent on specific duties need human review, especially when only a role title is cited.
 - Successful runs print JSON to stdout and save outputs/matching_result.json. No rating, percentage, ranking or hiring decision is produced. Document text is untrusted and prompt instructions alone cannot prevent every injection attempt.
 
 ## Privacy and contributions

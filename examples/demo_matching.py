@@ -23,7 +23,7 @@ def _load_model(path: Path, model_type: type[ModelT]) -> ModelT:
     if not path.is_file():
         raise FileNotFoundError(f"Missing input file: {path}")
     try:
-        return model_type.model_validate_json(path.read_text(encoding="utf-8"))
+        return model_type.model_validate_json(path.read_text(encoding="utf-8-sig"))
     except (ValidationError, ValueError):
         raise ValueError(f"Input file failed {model_type.__name__} validation: {path}") from None
 
@@ -34,8 +34,9 @@ def _warn_if_stale(job: JobDescription, job_text: str) -> None:
     required_present = sum(
         skill.casefold() in normalized for skill in job.required_skills
     )
-    threshold = max(1, (len(job.required_skills) + 1) // 2)
-    if not role_is_present or required_present < threshold or JOB_TEXT_FILE.stat().st_mtime > JOB_FILE.stat().st_mtime:
+    threshold = (len(job.required_skills) + 1) // 2
+    newer = JOB_TEXT_FILE.stat().st_mtime_ns > JOB_FILE.stat().st_mtime_ns
+    if not role_is_present or required_present < threshold or newer:
         print(
             "Warning: outputs/job.json may be stale; it does not appear to match "
             "the current data/job_description.txt. Matching uses the saved JSON.",

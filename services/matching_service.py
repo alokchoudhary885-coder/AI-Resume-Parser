@@ -21,6 +21,15 @@ from services.llm_service import generate_response
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "matching_prompt.txt"
 
 
+def _redact_text(value: str, resume: Resume) -> str:
+    for identifier in (resume.email, resume.phone, resume.address, resume.name):
+        if identifier:
+            value = re.sub(r"(?<!\w)" + re.escape(identifier) + r"(?!\w)",
+                           "[redacted]", value, flags=re.I)
+    value = re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "[redacted]", value)
+    return re.sub(r"(?<!\w)\+?\d[\d ().-]{7,}\d(?!\w)", "[redacted]", value)
+
+
 def _safe_resume(resume: Resume) -> dict[str, Any]:
     """Keep only qualifications and work-related facts; omit candidate identifiers."""
     data = resume.model_dump(include={
@@ -33,40 +42,34 @@ def _safe_resume(resume: Resume) -> dict[str, Any]:
         degree.pop("institution")
         degree.pop("graduation_year")
 
-    # A contact field can also appear in a free-text project or job description.
-    identifiers = (resume.email, resume.phone, resume.address, resume.name)
-
     def redact(value: Any) -> Any:
         if isinstance(value, list):
             return [redact(item) for item in value]
         if isinstance(value, dict):
-            return {key: redact(item) for key, item in value.items()}
+            # Only preserve recognized dates in employment date fields.
+            return {
+                key: item if key in ("start_date", "end_date") and _parse_month(item) is not None
+                else redact(item)
+                for key, item in value.items()
+            }
         if isinstance(value, str):
-            for identifier in identifiers:
-                if identifier:
-                    value = re.sub(r"(?<!\w)" + re.escape(identifier) + r"(?!\w)",
-                                   "[redacted]", value, flags=re.I)
-            value = re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "[redacted]", value)
-            value = re.sub(r"(?<!\w)\+?\d[\d ().-]{7,}\d(?!\w)", "[redacted]", value)
+            return _redact_text(value, resume)
         return value
 
     return redact(data)
 
 
 def _response_schema() -> dict[str, Any]:
-    """Inline references and omit local-only validation keywords."""
+    """Keep shared JSON Schema definitions so each comparison is described once."""
     schema = MatchingResult.model_json_schema()
-    definitions = schema.pop("$defs")
 
-    def inline(value: Any) -> Any:
+    def prepare(value: Any) -> Any:
         if isinstance(value, list):
-            return [inline(item) for item in value]
+            return [prepare(item) for item in value]
         if not isinstance(value, dict):
             return value
-        if "$ref" in value:
-            return inline(definitions[value["$ref"].split("/")[-1]])
         result = {
-            key: inline(item) for key, item in value.items()
+            key: prepare(item) for key, item in value.items()
             if key not in {"default", "minLength", "title", "const", "description"}
         }
         if "properties" in result:
@@ -74,7 +77,7 @@ def _response_schema() -> dict[str, Any]:
             result["required"] = list(result["properties"])
         return result
 
-    return inline(schema)
+    return prepare(schema)
 
 
 def _experience_requirement(years: int | None) -> str:
@@ -113,18 +116,7 @@ def _requirement_items(
 def _check_requirements(
     analysis: RequirementsAnalysis, expected: list[str], label: str
 ) -> None:
-    grouped = (
-        ("matched", analysis.matched, "Matched"),
-        ("partial_matches", analysis.partial_matches, "Partial Match"),
-        ("missing", analysis.missing, "Not Found"),
-        ("unclear", analysis.unclear, "Unclear"),
-    )
-    returned = []
-    for _, comparisons, expected_status in grouped:
-        for comparison in comparisons:
-            if comparison.match_status != expected_status:
-                raise ValueError("Gemini output has inconsistent requirement statuses.")
-            returned.append(comparison.requirement)
+    returned = [item.requirement for item in _requirement_items(analysis)]
     if sorted(returned) != sorted(expected):
         raise ValueError(f"Gemini output does not preserve the original {label}.")
 
@@ -138,7 +130,8 @@ def _check_comparison_evidence(
     if comparison.supporting_evidence is None:
         return
     source = comparison.evidence_source
-    if source is None or (source_prefix and not source.startswith(source_prefix)):
+    if (source is None or source.endswith((".start_date", ".end_date"))
+            or (source_prefix and not source.startswith(source_prefix))):
         raise ValueError("Gemini output cites unsupported resume evidence.")
     text = _resolve_source(source, safe_resume)
     if text is None or "[redacted]" in comparison.supporting_evidence or comparison.supporting_evidence not in text:
@@ -149,6 +142,7 @@ def _check_comparison_evidence(
 ALIASES = (
     ("ml", "machine learning"), ("nlp", "natural language processing"),
     ("js", "javascript"), ("postgres", "postgresql"),
+    ("sql",), ("mysql",), ("git",), ("django",), ("fastapi",),
     ("java",), ("c",), ("c++",), ("c#",), ("docker",), ("aws",), ("python",),
 )
 
@@ -161,9 +155,15 @@ def _check_skill(item: RequirementComparison, safe_resume: dict[str, Any]) -> No
             terms = "|".join(re.escape(name) for name in names)
             pattern = rf"(?<![\w+#])(?:{terms})(?![\w+#])"
             source = _resolve_source(item.evidence_source, safe_resume)
-            if not (re.search(pattern, item.supporting_evidence, flags=re.I)
-                    and re.search(pattern, source, flags=re.I)):
-                raise ValueError("Gemini output cites a different skill.")
+            # Check the specific quoted span. "Java" inside "JavaScript" is
+            # invalid even if a separate "Java" token occurs elsewhere.
+            quote = item.supporting_evidence
+            for occurrence in re.finditer(re.escape(quote), source):
+                for token in re.finditer(pattern, quote, flags=re.I):
+                    pos = occurrence.start() + token.start()
+                    if re.compile(pattern, re.I).match(source, pos):
+                        return
+            raise ValueError("Gemini output cites a different skill.")
 
 
 def _check_evidence(result: MatchingResult, job: JobDescription, resume: Resume) -> None:
@@ -211,9 +211,11 @@ def _check_evidence(result: MatchingResult, job: JobDescription, resume: Resume)
             raise ValueError("Gemini output repeats a work-history record.")
         seen_indices.add(role.experience_index)
         prefix = f"experiences[{role.experience_index}]."
-        if not role.evidence_source.startswith(prefix):
+        if not role.evidence_source.startswith(prefix) or role.evidence_source.endswith(
+            (".start_date", ".end_date")
+        ):
             raise ValueError("Gemini output cites unsupported work-history evidence.")
-        cited_role = resume.experiences[role.experience_index].role
+        cited_role = safe_resume["experiences"][role.experience_index]["role"]
         if role.role != cited_role:
             raise ValueError("Gemini output invents a work-history role.")
         evidence = _resolve_source(role.evidence_source, safe_resume)
@@ -276,41 +278,42 @@ def _documented_relevant_years(
         return 0.0 if resume.experience_status == "Fresher" else None
 
     intervals: list[tuple[int, int]] = []
+    undated = []
+    today = date.today()
+    current_month = today.year * 12 + today.month - 1
     for record in records:
         start = _parse_month(record.start_date)
-        end_value = record.end_date
-        end = (
-            date.today().year * 12 + date.today().month - 1
-            if end_value and end_value.casefold() == "present"
-            else _parse_month(end_value)
-        )
-        if start is None or end is None or end < start:
-            intervals = []
-            break
-        if end > date.today().year * 12 + date.today().month - 1:
+        end = (current_month if (record.end_date or "").casefold() == "present"
+               else _parse_month(record.end_date))
+        if any(month is not None and month > current_month for month in (start, end)):
             result.gaps_or_uncertainties.append("Future work dates need human review.")
             return None
-        intervals.append((start, end + 1))
-
-    if intervals:
-        intervals.sort()
-        merged: list[list[int]] = []
-        for start, end in intervals:
-            if merged and start <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([start, end])
-        months = sum(end - start for start, end in merged)
-    else:
-        # When dates cannot establish overlap, use the longest single duration
-        # rather than adding potentially overlapping roles together.
-        result.gaps_or_uncertainties.append(
-            "Incomplete dates. Only the longest stated duration can be confirmed."
-        )
-        durations = [record.duration for record in records if record.duration is not None]
-        if not durations:
+        if start is None or end is None:
+            undated.append(record.duration)
+        elif end < start:
+            result.gaps_or_uncertainties.append("Reversed work dates need human review.")
             return None
-        months = max(durations)
+        else:
+            intervals.append((start, end + 1))
+
+    # Count each calendar month once, even for concurrent roles.
+    months = 0
+    covered_until = 0
+    for start, end in sorted(intervals):
+        months += max(0, end - max(start, covered_until))
+        covered_until = max(covered_until, end)
+
+    if undated:
+        result.gaps_or_uncertainties.append(
+            "Incomplete dates. The documented duration is a lower bound."
+        )
+        # Undated work may overlap the entire dated history.
+        bounds = [duration for duration in undated if duration is not None]
+        if intervals:
+            bounds.append(months)
+        if not bounds:
+            return None
+        months = max(bounds)
     return round(months / 12, 2)
 
 
@@ -324,6 +327,11 @@ def match_job_resume(job: JobDescription, resume: Resume) -> MatchingResult:
         raise ValueError("Matching system prompt is empty.")
 
     safe_resume = _safe_resume(resume)
+    # Preserve exact requirement strings. Reject unsafe job text before transmission.
+    for value in job.model_dump().values():
+        for field in value if isinstance(value, list) else [value]:
+            if isinstance(field, str) and _redact_text(field, resume) != field:
+                raise ValueError("Remove contact details from the job before matching.")
     user_content = json.dumps(
         {
             "job": job.model_dump(mode="json"),
@@ -347,8 +355,6 @@ def match_job_resume(job: JobDescription, resume: Resume) -> MatchingResult:
             raise ValueError("Gemini returned invalid matching JSON.") from None
         raise ValueError("Gemini output failed matching schema validation.") from None
 
-    if result.human_review_required is not True:
-        raise ValueError("Matching results must remain subject to human review.")
     _check_evidence(result, job, resume)
     return _compare_experience(result, job, resume)
 

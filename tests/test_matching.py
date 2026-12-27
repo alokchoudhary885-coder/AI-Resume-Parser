@@ -482,3 +482,76 @@ def test_role_title_needs_duty_review(job, resume, response, generate):
     generate.return_value.text = json.dumps(response)
     result = service.match_job_resume(job, resume)
     assert any("Role title" in gap for gap in result.experience.gaps_or_uncertainties)
+
+
+def test_compact_schema_keeps_shared_definitions():
+    schema = service._response_schema()
+    assert schema["properties"]["required_skills"] == schema["properties"]["preferred_skills"]
+    assert "RequirementComparison" in schema["$defs"]
+    assert "documented_relevant_experience_years" not in json.dumps(schema)
+
+
+@pytest.mark.parametrize("skill, source, quote", [
+    ("Java", "Used JavaScript and Java", "Used Java"),
+    ("SQL", "MySQL", "SQL"),
+    ("Git", "GitHub", "Git"),
+])
+def test_quote_must_contain_whole_skill(job, resume, response, generate, skill, source, quote):
+    job.required_skills[0] = skill
+    resume.skills[0] = source
+    response["required_skills"]["matched"][0].update(requirement=skill, supporting_evidence=quote)
+    generate.return_value.text = json.dumps(response)
+    with pytest.raises(ValueError, match="different skill"):
+        service.match_job_resume(job, resume)
+
+
+def test_mixed_dates_keep_verified_history(job, resume, response, generate):
+    first, second = resume.experiences
+    first.start_date, first.end_date, first.duration = "2022-01-01", "2024-12-31", None
+    second.start_date = second.end_date = None
+    generate.return_value.text = json.dumps(response)
+    result = service.match_job_resume(job, resume)
+    assert "2022-01-01" in generate.call_args.kwargs["contents"]
+    assert result.experience.documented_relevant_experience_years == 3
+    assert result.experience.gaps_or_uncertainties
+
+
+def test_reversed_dates_cannot_establish_match(job, resume, response, generate):
+    resume.experiences[0].end_date = "December 2022"
+    generate.return_value.text = json.dumps(response)
+    result = service.match_job_resume(job, resume)
+    assert result.experience.documented_relevant_experience_years is None
+    assert result.experience.comparison.match_status == "Unclear"
+
+
+@pytest.mark.parametrize("contact", ["private@example.invalid", "+1 202-555-0142", "Private Candidate"])
+def test_contact_in_job_blocked_before_request(job, resume, generate, contact):
+    job.responsibilities.append(f"Contact {contact}")
+    with pytest.raises(ValueError, match="contact details"):
+        service.match_job_resume(job, resume)
+    generate.assert_not_called()
+
+
+def test_date_alone_cannot_prove_relevance(job, resume, response, generate):
+    response["experience"]["relevant_roles"][0].update(
+        supporting_evidence="January 2023", evidence_source="experiences[0].start_date"
+    )
+    generate.return_value.text = json.dumps(response)
+    with pytest.raises(ValueError, match="work-history evidence"):
+        service.match_job_resume(job, resume)
+
+
+def test_schema_rejects_misgrouped_saved_result(response):
+    response["required_skills"]["matched"][0]["match_status"] = "Partial Match"
+    with pytest.raises(ValueError, match="does not match its group"):
+        MatchingResult.model_validate(response)
+
+
+def test_no_required_skills_is_not_itself_stale(job, tmp_path, monkeypatch, capsys):
+    job.required_skills = []
+    path = tmp_path / "job.txt"
+    path.write_text(job.role, encoding="utf-8")
+    monkeypatch.setattr(demo, "JOB_TEXT_FILE", path)
+    monkeypatch.setattr(demo, "JOB_FILE", path)
+    demo._warn_if_stale(job, job.role)
+    assert capsys.readouterr().err == ""

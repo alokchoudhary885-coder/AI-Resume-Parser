@@ -45,6 +45,18 @@ class RequirementsAnalysis(MatchingRecord):
     missing: list[RequirementComparison] = Field(default_factory=list)
     unclear: list[RequirementComparison] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def validate_groups(self) -> "RequirementsAnalysis":
+        for items, status in (
+            (self.matched, "Matched"),
+            (self.partial_matches, "Partial Match"),
+            (self.missing, "Not Found"),
+            (self.unclear, "Unclear"),
+        ):
+            if any(item.match_status != status for item in items):
+                raise ValueError("Requirement status does not match its group.")
+        return self
+
 
 class ExperienceEvidence(MatchingRecord):
     """A relevant role with a direct reference to one work-history record."""
