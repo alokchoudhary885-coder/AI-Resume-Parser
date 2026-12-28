@@ -5,8 +5,9 @@ from ui.workspace import retry_failed
 
 import streamlit as st
 
-from ui import analytics, candidates
-from ui.components import S, goto, safe, svg_url
+from ui import analysis, analytics, candidates
+from ui.exports import csv_report
+from ui.components import S, clear, goto, safe, svg_url
 
 METRICS = [
     ("total_files", "Total Resumes", "blue", "M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6m-6 4h4"),
@@ -18,13 +19,44 @@ METRICS = [
 ]
 
 
+def start_live_edit():
+    text = S.analyzed_text
+    clear(True)
+    analysis.set_description(text)
+
+
+def job_details():
+    job = S.job
+    with st.container(border=True):
+        st.subheader("Job description")
+        st.text(job.role)
+        candidates.chips("Required skills", job.required_skills, "green")
+        candidates.chips("Preferred skills", job.preferred_skills, "blue")
+        minimum = job.minimum_experience
+        st.text("Minimum experience  " + ("Unspecified" if minimum is None else f"{minimum} years"))
+        candidates.chips("Education", job.educational_requirements, "purple")
+        candidates.chips("Responsibilities", job.responsibilities, "amber")
+        st.caption("Original job description")
+        st.text(S.analyzed_text)
+        if S.live:
+            st.button("Edit Job Description", on_click=analysis.edit_job)
+        else:
+            st.caption("The demo is fixed. Editing opens Live mode and clears demo results.")
+            if st.checkbox("Confirm switching to Live to edit this example"):
+                st.button("Edit Job Description", on_click=start_live_edit)
+
+
 def render():
     if "profile" in S:
         return candidates.profile(S.profile)
     counts = S.batch["batch_summary"]
     with st.container(horizontal=True, vertical_alignment="center"):
         st.html(f'<div class="eyebrow">Current analysis</div><h2>{safe(S.role or "No active analysis")}</h2>')
+        if S.get("job") and st.button("View Job Description"):
+            S.show_job = not S.get("show_job", False)
         st.button("New analysis", icon=":material/add:", type="primary", on_click=goto, args=("New Analysis",))
+    if S.get("show_job") and S.get("job"):
+        job_details()
     cards = ""
     colors = ["#83A3FF", "#34D399", "#b7a2ff", "#FBBF24", "#D4AF77", "#FB7185"]
     for (key, label, color, path), stroke in zip(METRICS, colors):
@@ -56,7 +88,18 @@ def render():
         if st.button("Retry Failed Files"):
             with st.spinner("Retrying failed files"), use_provider(S.provider):
                 retry_failed(S)
+                S.notice = f"Retry complete. {counts['failed']} files still failed."
             st.rerun()
     if counts["total_files"]:
-        st.download_button("Download batch reports", json.dumps(S.batch, indent=2), "reports.json",
-                           "application/json", icon=":material/download:", on_click="ignore")
+        st.subheader("Export reports")
+        rows = S.batch["batch_results"]
+        skipped = S.batch["skipped_resumes"]
+        with st.container(horizontal=True):
+            st.download_button("Download batch reports", json.dumps(S.batch, indent=2), "reports.json",
+                               "application/json", on_click="ignore")
+            st.download_button("Complete results JSON", json.dumps(rows, indent=2), "results.json",
+                               "application/json", disabled=not rows, on_click="ignore")
+            st.download_button("Download CSV", csv_report(rows), "results.csv", "text/csv",
+                               disabled=not rows, on_click="ignore")
+            st.download_button("Skipped files report", json.dumps(skipped, indent=2), "skipped.json",
+                               "application/json", disabled=not skipped, on_click="ignore")

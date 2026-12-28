@@ -4,7 +4,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from examples.demo_batch import create_samples, mock_matching, sample_job
+from examples.demo_batch import JOB_TEXT, create_samples, mock_matching, sample_job
 from parsers.job_parser import parse_job_description
 from parsers.resume_parser import parse_resume, prepare_resume_file
 from schemas.resume_schema import Resume
@@ -35,6 +35,18 @@ def demo_documents():
     return docs, responses
 
 
+def review_fields(resume):
+    """Extra searchable terms stay outside the compact evaluation."""
+    skills = list(resume.skills)
+    for role in resume.experiences:
+        skills.extend(role.skills_used)
+    for project in resume.projects:
+        skills.extend(project.technologies_used)
+    education = [value for degree in resume.education
+                 for value in (degree.degree, degree.specialization) if value]
+    return dict(skills=list(dict.fromkeys(skills)), education=list(dict.fromkeys(education)))
+
+
 def evaluate(docs, *, responses=None, description="", progress=None, retry=None):
     """Demo responses are scoped to this call. No global SDK mocks or shared results."""
     demo = responses is not None
@@ -49,15 +61,16 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None)
         if isinstance(prepared, dict):
             return prepared
         if demo:
-            return Resume.model_validate_json(responses[prepared])
+            parsed[key] = Resume.model_validate_json(responses[prepared])
         if key not in parsed:
             parsed[key] = parse_resume(prepared)
         return parsed[key]
 
     match = partial(match_job_resume, generate=mock_matching) if demo else match_job_resume
     batch = process_resumes(job, docs, parse_file=parse_file, match=match, progress=progress)
-    originals = []
+    originals, terms = [], []
     for record in batch["batch_evidence"]:
+        terms.append(review_fields(parsed[record["file"]]))
         name, data, text = docs[record["file"]]
         record["file"] = name
         originals.append((name, data, text))
@@ -65,7 +78,9 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None)
     pending = (job, failed, {k: parsed[k] for k in failed if k in parsed}) if failed and not demo else None
     for record in batch["failed_resumes"]:
         record["file"] = docs[record["file"]][0]
-    return dict(batch=batch, originals=originals, role=job.role, shortlist=set(), pending=pending)
+    return dict(batch=batch, originals=originals, role=job.role, shortlist=set(), pending=pending,
+                job=job, analyzed_text=JOB_TEXT if demo else description, terms=terms,
+                analyzed_docs={} if demo else docs)
 
 
 def retry_failed(state):
@@ -78,5 +93,6 @@ def retry_failed(state):
     batch["batch_summary"].update(processed=len(batch["batch_results"]),
                                   failed=len(batch["failed_resumes"]))
     state.originals.extend(result["originals"])
+    state.terms.extend(result["terms"])
     state.pending = result["pending"]
     state.revision += 1

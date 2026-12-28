@@ -22,6 +22,17 @@ Open [HireLens locally](http://127.0.0.1:8501). The dashboard opens with an offl
 
 The UI keeps documents in the current Streamlit session, uses temporary directories for local validation and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. It has no authentication or persistent database. Keep downloads private.
 
+## Part 11 - HR candidate review
+
+- **Candidates** searches as you type across names, degrees, specializations, resume skills, work skills and project technologies. Select multiple skills to require all of them. Education matches any selected qualification. Combine these with experience status and years, coverage from 0 to 100, rating and shortlist status. Reset filters restores input order and the first page.
+- **Review** keeps every successfully processed candidate available. Sort by coverage, name or experience. Unknown years stay visible by default and sort last. A narrowed year range includes only documented values. Sorting or filtering never changes the shortlist.
+- **Shortlisted** shows your manual selection count. Use the bookmark or profile button to add or remove someone. Selections survive reruns in the same session. Clearing or replacing a live analysis requires confirmation.
+- **Contact & background** shows the address and contact details. Call and Email open the configured device handlers only on click. Copy buttons require clipboard permission. Missing or invalid contact actions are disabled. Review original PDFs inline where supported. DOCX offers extracted text and an original file download. Open only trusted files.
+- **Dashboard > View Job Description** shows the analyzed text and parsed requirements. Edit Job Description in Live mode to reuse the original batch or upload replacements. A changed draft blocks reports, retry, analytics and candidate review. Discard edits to restore the original job or confirm replacement, give permission and click Reanalyze Resumes. The fixed demo can be copied to Live mode for editing.
+- **Export reports** offers complete compact results JSON, CSV, skipped files JSON and full batch reports. The shortlist has separate JSON and CSV downloads. Individual JSON stays in the profile. CSV protects formula-like text with a leading apostrophe. Reports may contain personal information. Store them privately.
+
+Search, sorting, review, shortlisting and downloads run locally without AI requests. Search metadata and original documents remain separate from the compact results. Run the Streamlit interaction tests with `python -m pytest tests/test_frontend.py` using the project environment. They use fictional data and block both provider clients.
+
 ## Live AI providers
 
 Keep credentials in a local, ignored `.env`. Use `.env.example` as a template if needed. Shell variables take precedence. Restart Streamlit after changing credentials or model names.

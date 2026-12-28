@@ -21,6 +21,11 @@ if "batch" not in state:
         docs, responses = demo_documents()
         state.update(evaluate(docs, responses=responses))
 
+# Keep filter values while a profile or another page hides the widgets.
+for key in candidates.FILTERS:
+    if key in state:
+        state[key] = state[key]
+
 components.shell()
 pages = {
     "Dashboard": dashboard.render,
@@ -30,4 +35,9 @@ pages = {
     "Analytics": analytics.render,
     "Settings": components.settings,
 }
-pages[state.page]()
+if analysis.changed_job() and state.page not in ("New Analysis", "Settings"):
+    st.warning("Job description changed. Reanalyze or discard the edits to review results.")
+    st.button("Review edits", on_click=components.goto, args=("New Analysis",))
+    st.button("Discard edits", on_click=analysis.discard_edits)
+else:
+    pages[state.page]()

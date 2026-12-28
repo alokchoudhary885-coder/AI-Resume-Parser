@@ -53,7 +53,7 @@ body:has(#light-mode){--bg:#f1f4f9;--side:#fff;--card:#fff;--raised:#eef2fa;--in
 .kpi>div,.file{justify-content:space-between}.kpi b{font-size:29px;font-weight:610;letter-spacing:-1px;color:var(--ink)}
 .kpi>div{margin-bottom:12px}.icon{width:34px;height:34px;border-radius:11px;padding:7px}
 .icon svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;width:20px}
-.person{display:grid;grid-template-columns:2fr 1fr 1fr 1.25fr 1fr;align-items:center;gap:12px;color:var(--sub);font-size:13px}
+.person{overflow-wrap:anywhere;display:grid;grid-template-columns:2fr 1fr 1fr 1.25fr 1fr;align-items:center;gap:12px;color:var(--sub);font-size:13px}
 .labels{margin-right:176px;font-size:10px;padding-top:4px;letter-spacing:1px}
 .identity{flex-wrap:wrap;overflow-wrap:anywhere}
 .identity strong,.score{font-weight:560;color:var(--ink)}
@@ -94,5 +94,5 @@ body:has(#light-mode){--bg:#f1f4f9;--side:#fff;--card:#fff;--raised:#eef2fa;--in
 .stApp :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 @media(max-width:1320px){.kpis{grid-template-columns:repeat(3,1fr)}.kpi{padding:13px 16px}.kpi>div{margin-bottom:4px}}
 @media(max-width:1050px){.labels{display:none}.person:not(.labels){grid-template-columns:repeat(2,1fr)}.person .identity{grid-column:1/-1}.contacts{grid-template-columns:1fr 1fr}}
-@media(max-width:760px){.stMainBlockContainer{padding:3.4rem 16px}.kpis{grid-template-columns:1fr 1fr;gap:9px}.kpi{font-size:11px;padding:12px}.kpi b{font-size:24px}.stApp h1{font-size:25px}.stApp h2{font-size:18px}.hr{display:none}.st-key-topbar{gap:7px}.subtitle{font-size:12px}.person{min-width:220px}.contacts{grid-template-columns:1fr}.mode{font-size:11px;padding:6px 10px}}
+@media(max-width:760px){.stMainBlockContainer{padding:3.4rem 16px}.kpis{grid-template-columns:1fr 1fr;gap:9px}.kpi{font-size:11px;padding:12px}.kpi b{font-size:24px}.stApp h1{font-size:25px}.stApp h2{font-size:18px}.hr{display:none}.st-key-topbar{gap:7px}.subtitle{font-size:12px}.person{min-width:min(220px,100%)}.contacts{grid-template-columns:1fr}.mode{font-size:11px;padding:6px 10px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;transform:none!important}}

@@ -16,6 +16,26 @@ def set_description(text):
     S.jd = text
 
 
+def update_draft():
+    S.description = S.jd
+
+
+def changed_job():
+    return bool(S.live and S.get("job") and S.get("description", S.analyzed_text) != S.analyzed_text)
+
+
+def discard_edits():
+    set_description(S.analyzed_text)
+    S.pop("reuse_docs", None)
+    st.toast("Original job description restored")
+
+
+def edit_job():
+    goto("New Analysis")
+    set_description(S.get("description", S.analyzed_text))
+    S.reuse_docs = True
+
+
 def upload_job():
     file = S.get("jd_upload")
     if file is None:
@@ -52,6 +72,8 @@ def analyze(docs, responses):
             return
         status.update(label="Preparing reports")
         S.update(result)
+        S.reuse_docs = False
+        S.show_job = False
         S.revision += 1
         reset_filters()
         status.update(label="Reports ready", state="complete")
@@ -79,7 +101,7 @@ def render():
                                  max_upload_size=5, on_change=upload_job)
         if "jd" not in S:
             S.jd = S.description
-        S.description = st.text_area("Job requirements", key="jd", height=260, disabled=not live,
+        S.description = st.text_area("Job requirements", key="jd", on_change=update_draft, height=260, disabled=not live,
                                      max_chars=30000, placeholder="Paste the role, skills and responsibilities…")
         with st.container(horizontal=True, vertical_alignment="center"):
             st.caption(f"{len(S.description):,} characters")
@@ -98,6 +120,9 @@ def render():
                     S.screened = screen((file.name, file.getvalue()) for file in uploads)
                 S.upload_ids = ids
             docs = S.screened
+            if S.get("reuse_docs") and not uploads:
+                docs = S.analyzed_docs
+                st.caption("Using the original batch. Upload files to replace it.")
         else:
             docs, responses = S.sample
             st.caption("Five fictional resumes, a duplicate and an image")
@@ -114,7 +139,13 @@ def render():
             st.warning(f"Configure {S.provider.upper()}_API_KEY locally to enable live analysis.")
         consent = st.checkbox(f"I have permission to send the job and validated resume text to {LABELS[S.provider]}.", key=f"consent_{S.provider}")
         allowed = allowed and configured(S.provider) and consent
+    if changed_job():
+        st.warning("Job changed. Previous results are hidden until reanalysis or discard.")
+        st.button("Discard edits", on_click=discard_edits)
+    if S.shortlist or (live and S.get("job")):
+        confirm = st.checkbox("Replace the current analysis and shortlist", key=f"replace_{S.revision}")
+        allowed = allowed and confirm
     st.caption("A new analysis replaces the current results and shortlist.")
-    if st.button("Analyze Resumes", type="primary", icon=":material/auto_awesome:",
+    if st.button("Reanalyze Resumes" if changed_job() else "Analyze Resumes", type="primary", icon=":material/auto_awesome:",
                  width="stretch", disabled=not allowed):
         analyze(docs, responses)

@@ -61,6 +61,9 @@ def process_resumes_empty():
 
 
 def mode_button():
+    if S.shortlist or (S.live and S.get("job")):
+        if not st.checkbox("Confirm clearing this analysis to switch modes", key="confirm_mode"):
+            return
     st.button("Switch to demo" if S.live else "Switch to live", on_click=clear,
               args=(not S.live,), icon=":material/swap_horiz:", key="switch_mode")
 
@@ -82,7 +85,8 @@ def shell():
         for name, (icon, _) in PAGES.items():
             if name == "Settings":
                 st.html('<div class="navline"></div>')
-            st.button(name, icon=f":material/{icon}:", key="nav_" + name.replace(" ", ""),
+            label = f"Shortlisted ({len(S.shortlist)})" if name == "Shortlisted" else name
+            st.button(label, icon=f":material/{icon}:", key="nav_" + name.replace(" ", ""),
                       type="primary" if S.page == name else "secondary",
                       on_click=goto, args=(name,), width="stretch")
         status = "API key configured" if ready else "API key missing"
@@ -111,7 +115,10 @@ def switch_provider():
 def settings():
     with st.container(border=True):
         st.subheader("AI Provider")
-        st.selectbox("Select AI Provider", list(LABELS), index=list(LABELS).index(S.provider),
+        locked = S.live and S.get("job") is not None
+        if locked:
+            locked = not st.checkbox("Confirm clearing this analysis to change provider")
+        st.selectbox("Select AI Provider", disabled=locked, options=list(LABELS), index=list(LABELS).index(S.provider),
                      format_func=LABELS.get, key="provider_picker", on_change=switch_provider)
         st.caption("Changing providers clears live uploads, results, consent and shortlist.")
         st.write("Active AI Provider", LABELS[S.provider])

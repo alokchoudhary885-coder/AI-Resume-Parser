@@ -1,12 +1,15 @@
 import json
+import math
 import re
 from urllib.parse import quote
 
 import streamlit as st
 
+from ui.exports import csv_report
 from ui.components import COLORS, S, badge, goto, safe
 
-FILTERS = ("search", "years", "skills_filter", "rating_filter", "sort", "offset")
+FILTERS = ("search", "years", "skills_filter", "rating_filter", "sort", "offset",
+           "education_filter", "shortlist_filter", "experience_range", "coverage_range")
 
 
 def reset_filters():
@@ -59,18 +62,54 @@ def table(indices):
             save_button(i, True)
 
 
-def contact(person):
-    phone = re.sub(r"[^0-9+]", "", person["phone"] or "")
+copy_contacts = st.components.v2.component(
+    "hirelens.copy_contacts",
+    html='<button>Copy phone</button> <button>Copy email</button> <span role="status"></span>',
+    css="""button{background:transparent;border:1px solid #8899aa77;border-radius:10px;
+            padding:8px 14px;color:inherit;cursor:pointer;font:inherit}
+            button:disabled{opacity:.45;cursor:default}button:hover{border-color:#d4af77}""",
+    js="""export default function({parentElement, data}) {
+        const status = parentElement.querySelector("span");
+        parentElement.querySelectorAll("button").forEach((button, i) => {
+            button.disabled = !data[i];
+            button.onclick = async () => {
+                try {
+                    await navigator.clipboard.writeText(data[i]);
+                    status.textContent = i ? "Email copied" : "Phone copied";
+                } catch {
+                    status.textContent = "Clipboard unavailable. Select the text above.";
+                }
+            };
+        });
+    }""",
+)
+
+
+def contact_links(person):
+    phone = re.sub(r"[\s().-]", "", person["phone"] or "")
     email = person["email"] or ""
-    if phone:
-        st.link_button("Call", "tel:" + phone, icon=":material/call:")
-    if email:
-        st.link_button("Email", "mailto:" + quote(email, safe="@."), icon=":material/mail:")
+    call = "tel:" + phone if re.fullmatch(r"\+?[0-9]{5,15}", phone) else None
+    mail = "mailto:" + quote(email, safe="@.") if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) else None
+    return call, mail
+
+
+def contact(person, index):
+    call, mail = contact_links(person)
+    for label, url, icon in [("Call", call, "call"), ("Email", mail, "mail")]:
+        if url:
+            st.link_button(label, url, icon=f":material/{icon}:")
+        else:
+            st.button(label, disabled=True, key=f"{label}_{index}", icon=f":material/{icon}:")
 
 
 def chips(label, items, color):
     tags = "".join(f'<span class="badge {color}">{safe(item)}</span>' for item in items)
     st.html(f'<div class="chips"><small>{label}</small>{tags or "—"}</div>')
+
+
+def download_name(filename):
+    # Remove path separators, controls and bidirectional override characters.
+    return re.sub(r"[^\w .()-]", "_", filename).strip(" .") or "resume"
 
 
 def profile(i):
@@ -85,6 +124,7 @@ def profile(i):
             st.html(f'<div class="identity"><div class="ring" style="--fill:{score}%"><b>{score:g}%</b></div>'
                     f'<div><h2>{name}</h2><small>Requirement coverage</small>{badge(row["rating"])}</div></div>')
             save_button(i)
+        chips("Resume skills", S.terms[i]["skills"], "blue")
         chips("Matched skills", row["matched"]["skills"], "green")
         chips("Missing skill evidence", row["missing"]["skills"], "red")
         sections = ["required_skills", "preferred_skills", "educational_requirements", "responsibilities"]
@@ -120,13 +160,17 @@ def profile(i):
                   ("Education", safe(", ".join(person["education"])))]
         st.html('<div class="contacts">' + "".join(f"<div><small>{k}</small>{v}</div>" for k, v in fields) + "</div>")
         with st.container(horizontal=True):
-            contact(person)
+            contact(person, i)
             st.download_button("Candidate JSON", json.dumps(row, indent=2), "candidate.json",
                                "application/json", icon=":material/download:", on_click="ignore")
             filename, data, text = S.originals[i]
-            st.download_button("Original resume", data, filename, icon=":material/description:", on_click="ignore")
+            mime = ("application/pdf" if filename.lower().endswith(".pdf") else
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            st.download_button("Original resume", data, download_name(filename), mime, icon=":material/description:", on_click="ignore")
+        call, mail = contact_links(person)
+        copy_contacts(data=[person["phone"] if call else None, person["email"] if mail else None], key=f"copy_{i}")
         if filename.lower().endswith(".pdf") and st.checkbox("View original PDF"):
-            st.pdf(data)
+            st.pdf(data, alt="Original resume")
         if filename.lower().endswith(".docx"):
             with st.expander("View resume text"):
                 st.text(text)
@@ -139,33 +183,73 @@ def render():
     if not rows:
         st.info("Run an analysis to review candidates here.")
         return
-    options = sorted({s for row in rows for s in row["matched"]["skills"]})
+    def options(field):
+        values = {v.casefold(): v for terms in S.terms for v in terms[field]}
+        return sorted(values.values(), key=str.casefold)
+
+    max_years = max(row["candidate_details"]["experience"] or 0 for row in rows)
+    maximum = float(max(10, math.ceil(max_years)))
     with st.container(border=True):
         a, b, c = st.columns([2, 1, 1])
-        search = a.text_input("Search", placeholder="Name, degree or matched skill", key="search").casefold()
-        years = b.selectbox("Experience", ["Any", "Fresher", "Under 2 years", "2+ years", "Unknown"], key="years")
+        search = a.text_input("Search", placeholder="Name, qualification or skill", key="search",
+                              live=True, type="search").strip().casefold()
+        years = b.selectbox("Experience", ["Any", "Fresher", "Experienced", "Under 2 years",
+                                           "2+ years", "Unknown"], key="years")
         rating = c.selectbox("Rating", ["All", *COLORS], key="rating_filter")
-        a, b, c = st.columns([2, 1, 1], vertical_alignment="bottom")
-        skills = a.multiselect("Matched skills", options, key="skills_filter")
-        order = b.selectbox("Sort by", ["Input order", "Name", "Coverage ↓", "Coverage ↑", "Experience ↓"], key="sort")
-        c.button("Reset filters", icon=":material/restart_alt:", on_click=reset_filters)
+        a, b, c = st.columns(3)
+        skills = a.multiselect("Skills (all selected)", options("skills"), key="skills_filter")
+        education = b.multiselect("Education", options("education"), key="education_filter")
+        saved = c.selectbox("Shortlist", ["All", "Shortlisted", "Not shortlisted"], key="shortlist_filter")
+        a, b = st.columns(2)
+        experience = a.slider("Experience range (years)", 0.0, maximum, (0.0, maximum),
+                              step=0.1, key="experience_range")
+        coverage = b.slider("Requirement coverage (%)", 0, 100, (0, 100), key="coverage_range")
+        a, b = st.columns([2, 1], vertical_alignment="bottom")
+        order = a.selectbox("Sort by", ["Input order", "Name", "Name ↓", "Coverage ↓",
+                            "Coverage ↑", "Experience ↓", "Experience ↑"], key="sort")
+        b.button("Reset filters", icon=":material/restart_alt:", on_click=reset_filters)
+    wanted_skills = set(map(str.casefold, skills))
+    wanted_degrees = set(map(str.casefold, education))
     found = []
     for i, row in enumerate(rows):
-        p, documented = row["candidate_details"], row["matched"]["skills"]
+        p, terms = row["candidate_details"], S.terms[i]
         n = p["experience"]
-        if search not in " ".join([p["name"] or "", *p["education"], *documented]).casefold():
+        fields = [p["name"] or "", *terms["skills"], *terms["education"]]
+        if search and not any(search in value.casefold() for value in fields):
             continue
-        if not set(skills).issubset(documented) or rating not in ("All", row["rating"]):
+        if not wanted_skills.issubset(map(str.casefold, terms["skills"])):
             continue
-        if {"Any": True, "Fresher": p["status"] == "Fresher", "Under 2 years": n is not None and n < 2,
-            "2+ years": n is not None and n >= 2, "Unknown": n is None}[years]:
-            found.append(i)
-    if order == "Name":
-        found.sort(key=lambda i: (rows[i]["candidate_details"]["name"] or "").casefold())
+        if wanted_degrees and not wanted_degrees.intersection(map(str.casefold, terms["education"])):
+            continue
+        if rating not in ("All", row["rating"]) or not coverage[0] <= row["score"] <= coverage[1]:
+            continue
+        if saved != "All" and (i in S.shortlist) != (saved == "Shortlisted"):
+            continue
+        if experience != (0.0, maximum) and (n is None or not experience[0] <= n <= experience[1]):
+            continue
+        if years in ("Fresher", "Experienced") and years != p["status"]:
+            continue
+        if years == "Unknown" and n is not None and p["status"] != "Unknown":
+            continue
+        if years == "Under 2 years" and (n is None or n >= 2):
+            continue
+        if years == "2+ years" and (n is None or n < 2):
+            continue
+        found.append(i)
+    descending = order.endswith("↓")
+    if order.startswith("Name"):
+        found.sort(key=lambda i: (rows[i]["candidate_details"]["name"] or "").casefold(), reverse=descending)
     elif order.startswith("Coverage"):
-        found.sort(key=lambda i: rows[i]["score"], reverse=order.endswith("↓"))
+        found.sort(key=lambda i: rows[i]["score"], reverse=descending)
     elif order.startswith("Experience"):
-        found.sort(key=lambda i: rows[i]["candidate_details"]["experience"] or 0, reverse=True)
+        def by_experience(i):
+            value = rows[i]["candidate_details"]["experience"]
+            return (value is None, (value or 0) * (-1 if descending else 1))
+        found.sort(key=by_experience)
+    criteria = tuple(S.get(key) for key in FILTERS if key != "offset")
+    if S.get("criteria") != criteria:
+        S.offset = 0
+        S.criteria = criteria
     if not found:
         st.info("No matches. Try resetting the filters.")
         return
@@ -185,6 +269,10 @@ def move(delta):
     S.offset += delta
 
 
+def move_saved(delta):
+    S.saved_page += delta
+
+
 def shortlisted():
     if "profile" in S:
         return profile(S.profile)
@@ -192,10 +280,15 @@ def shortlisted():
         st.info("Use the bookmark on a candidate to save their profile here.")
         st.button("Browse candidates", on_click=goto, args=("Candidates",))
         return
-    selected = []
-    for i in sorted(S.shortlist):
+    st.subheader(f"Shortlisted candidates ({len(S.shortlist)})")
+    indices = sorted(S.shortlist)
+    selected = [S.batch["batch_results"][i] for i in indices]
+    size = 6
+    pages = (len(indices) + size - 1) // size
+    S.saved_page = min(S.get("saved_page", 0), pages - 1)
+    start = S.saved_page * size
+    for i in indices[start:start + size]:
         row = S.batch["batch_results"][i]
-        selected.append(row)
         p = row["candidate_details"]
         name, initials, years = details(p)
         with st.container(border=True):
@@ -203,7 +296,14 @@ def shortlisted():
                     f'{years} · {row["score"]:g}% coverage {badge(row["rating"])}</div>')
             with st.container(horizontal=True):
                 st.button("View profile", key=f"view_{i}", on_click=open_profile, args=(i,))
-                contact(p)
+                contact(p, i)
                 save_button(i)
+    if pages > 1:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.caption(f"Page {S.saved_page + 1} of {pages}")
+            st.button("Previous", disabled=not start, on_click=move_saved, args=(-1,))
+            st.button("Next", disabled=S.saved_page + 1 >= pages, on_click=move_saved, args=(1,))
     st.download_button("Download shortlisted summaries", json.dumps(selected, indent=2),
                        "shortlist.json", "application/json", on_click="ignore")
+    st.download_button("Download shortlisted CSV", csv_report(selected), "shortlist.csv",
+                       "text/csv", on_click="ignore")
