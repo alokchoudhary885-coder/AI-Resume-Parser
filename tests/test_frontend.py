@@ -238,6 +238,7 @@ def test_live_edit_and_explicit_reanalysis(app, monkeypatch):
     app.run()
     button(app, "Reanalyze Resumes").click().run()
     assert job.call_count == 2 and app.session_state["analyzed_text"] == "Edited job"
+    assert parse.call_count == 1  # A job edit requires fresh matching only.
     assert app.session_state["batch"]["batch_summary"]["processed"] == 1
     button(app, "View Job Description").click().run()
     button(app, "Edit Job Description").click().run()
@@ -312,3 +313,125 @@ def test_csv_and_search_metadata():
                               experiences=[{"skills_used": ["C++"]}],
                               projects=[{"technologies_used": ["Rust"]}])
     assert workspace.review_fields(resume) == {"education": ["Robotics"], "skills": ["C++", "Rust"]}
+
+
+def test_mixed_upload_through_dashboard_and_downloads(app, tmp_path, monkeypatch, caplog):
+    """Only the Groq SDK response is replaced. Exercise the real parsers and reports."""
+    import csv
+    import json
+    from io import StringIO
+
+    import streamlit as st
+    from PIL import Image
+    from examples import demo_batch as demo
+
+    responses = demo.create_samples(tmp_path)
+    Image.new("RGB", (120, 100), "white").save(tmp_path / "scan.pdf")
+    (tmp_path / "invalid.pdf").write_bytes(b"not a PDF")
+    uploads = [(p.name, p.read_bytes(), "application/pdf" if p.suffix == ".pdf" else
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+               for p in sorted(tmp_path.iterdir()) if p.suffix in (".docx", ".pdf")]
+    requests = []
+
+    def reply(**kwargs):
+        text = kwargs["messages"][1]["content"]
+        if text == demo.JOB_TEXT:
+            requests.append("job")
+            output = demo.sample_job().model_dump_json()
+        elif text in responses:
+            requests.append("resume")
+            output = responses[text]
+        else:
+            requests.append("match")
+            output = demo.mock_matching("", text)
+        choice = Mock()
+        choice.message.content = output
+        return Mock(choices=[choice])
+
+    client = Mock()
+    client.chat.completions.create.side_effect = reply
+    monkeypatch.setenv("GROQ_API_KEY", "fictional-secret-marker")
+    monkeypatch.setattr(llm_service, "groq_client", lambda: client)
+    app.button(key="nav_Settings").click().run()
+    app.selectbox(key="provider_picker").select("groq").run()
+    app.button(key="switch_mode").click().run()
+    download = Mock(wraps=st.download_button)
+    monkeypatch.setattr(st, "download_button", download)
+    app.file_uploader(key="jd_upload").set_value(("job.txt", demo.JOB_TEXT.encode(), "text/plain"))
+    app.file_uploader(key="uploads").set_value(uploads)
+    app.checkbox(key="consent_groq").check().run()
+    assert not requests
+    button(app, "Analyze Resumes").click().run()
+    assert app.session_state["page"] == "Dashboard"
+    batch = app.session_state["batch"]
+    assert batch["batch_summary"] == dict(total_files=8, processed=5, invalid=1,
+                                           duplicates=1, manual_review=1, failed=0)
+    assert batch["review_required"][0]["file"] == "scan.pdf"
+    assert batch["batch_results"][0]["score"] == 100
+    assert not app.session_state["shortlist"]
+    app.button(key="nav_Candidates").click().run()
+    app.button(key="view_1").click().run()
+    app.button(key="save_1").click().run()
+    app.button(key="nav_Shortlisted").click().run()
+    app.button(key="nav_Analytics").click().run()
+    app.button(key="theme").click().run()
+    assert len(app.get("plotly_chart")) == 6
+    assert requests == ["job"] + ["resume", "match"] * 5
+    files = {call.args[2]: call.args[1] for call in download.call_args_list}
+    assert json.loads(files["results.json"]) == batch["batch_results"]
+    assert json.loads(files["candidate.json"]) == batch["batch_results"][1]
+    assert json.loads(files["skipped.json"]) == batch["skipped_resumes"]
+    assert files["1.docx"] == (tmp_path / "1.docx").read_bytes()
+    for filename, count in [("results.csv", 5), ("shortlist.csv", 1)]:
+        rows = list(csv.DictReader(StringIO(files[filename].decode("utf-8-sig"))))
+        assert len(rows) == count
+        if count == 1:
+            assert rows[0]["Name"] == "Blair Example"
+    for marker in ("fictional-secret-marker", "Blair Example", "ari@example.invalid"):
+        assert marker not in caplog.text
+
+
+def test_reuse_unchanged_work_and_invalidate_changed_job(monkeypatch):
+    from types import SimpleNamespace
+    from parsers import resume_parser
+
+    docs, responses = workspace.demo_documents()
+    files = [(name, data) for name, data, text in docs.values() if isinstance(text, str)]
+    extract = Mock(wraps=resume_parser.extract_text)
+    monkeypatch.setattr(resume_parser, "extract_text", extract)
+    job = Mock(side_effect=lambda text: workspace.sample_job().model_copy(update={"role": text}))
+    parse = Mock(side_effect=lambda text: workspace.Resume.model_validate_json(responses[text]))
+    real_match = workspace.match_job_resume
+    match = Mock(side_effect=lambda j, r: real_match(j, r, generate=workspace.mock_matching))
+    monkeypatch.setattr(workspace, "parse_job_description", job)
+    monkeypatch.setattr(workspace, "parse_resume", parse)
+    monkeypatch.setattr(workspace, "match_job_resume", match)
+    first = workspace.screen(files[:2])
+    state = SimpleNamespace(**workspace.evaluate(first, description="Role A"))
+    reordered = workspace.screen([files[1], files[0], files[2], files[0]], first)
+    second = workspace.evaluate(reordered, description="Role A", previous=state)
+    assert (extract.call_count, job.call_count, parse.call_count, match.call_count) == (3, 1, 3, 3)
+    assert second["batch"]["batch_summary"]["duplicates"] == 1
+    assert second["batch"]["batch_results"][0]["candidate_details"]["name"] == "Blair Example"
+    updated = workspace.evaluate(reordered, description="Role B", previous=SimpleNamespace(**second))
+    assert updated["role"] == "Role B"
+    assert (job.call_count, parse.call_count, match.call_count) == (2, 3, 6)
+    assert updated["batch"]["batch_summary"]["processed"] == 3
+    workspace.evaluate(first, description="Role A")  # Fresh session has no cache.
+    assert (job.call_count, parse.call_count, match.call_count) == (3, 5, 8)
+
+
+def test_demo_temp_cleanup(monkeypatch):
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+
+    folders = []
+
+    def temporary():
+        folder = TemporaryDirectory()
+        folders.append(Path(folder.name))
+        return folder
+
+    monkeypatch.setattr(workspace, "TemporaryDirectory", temporary)
+    workspace.demo_documents()
+    assert folders and all(not path.exists() for path in folders)

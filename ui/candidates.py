@@ -135,7 +135,8 @@ def profile(i):
     with st.container(border=True):
         st.subheader("Requirement evidence")
         experience = match["experience"]
-        st.html(f'<b>Experience</b><p>{safe(experience["comparison"]["explanation"])}</p>')
+        st.caption("Verify partial matches, unclear evidence and experience gaps before deciding.")
+        st.html(f'<b>Experience &middot; {safe(experience["comparison"]["match_status"])}</b><p>{safe(experience["comparison"]["explanation"])}</p>')
         for role in experience["relevant_roles"]:
             st.html(f'<small>{safe(role["role"])}</small>{safe(role["supporting_evidence"])}')
         for gap in experience["gaps_or_uncertainties"]:

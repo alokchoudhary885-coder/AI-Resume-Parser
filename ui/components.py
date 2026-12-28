@@ -1,4 +1,5 @@
 import base64
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
@@ -68,12 +69,18 @@ def mode_button():
               args=(not S.live,), icon=":material/swap_horiz:", key="switch_mode")
 
 
+@lru_cache(maxsize=1)
+def stylesheet():
+    """Only the public stylesheet and bundled font are shared across sessions."""
+    font = base64.b64encode((ASSETS / "inter.woff2").read_bytes()).decode()
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    return "<style>" + style.replace("INTER_DATA", font) + "</style>"
+
+
 def shell():
     if "notice" in S:
         st.toast(S.pop("notice"))
-    font = base64.b64encode((ASSETS / "inter.woff2").read_bytes()).decode()
-    style = (ASSETS / "style.css").read_text(encoding="utf-8")
-    st.html("<style>" + style.replace("INTER_DATA", font) + "</style>")
+    st.html(stylesheet())
     if S.light:
         st.html('<style>body { --mode:light }</style><i id="light-mode" hidden></i>')
     ready = configured(S.provider)

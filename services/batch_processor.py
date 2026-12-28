@@ -14,7 +14,7 @@ OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs"
 
 
 def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
-                    parse_file=None, match=None, progress=None) -> dict:
+                    parse_file=None, match=None, progress=None, completed=None) -> dict:
     """Return separate reports in input order. Each call starts a fresh batch."""
     if not isinstance(job, JobDescription):
         raise TypeError("Provide a validated JobDescription.")
@@ -23,6 +23,11 @@ def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
     results, evidence, skipped, review, failed = [], [], [], [], []
     for index, path in enumerate(resume_files, 1):
         name = Path(path).name
+        if completed and path in completed:
+            summary, detail = completed[path]
+            results.append(summary)
+            evidence.append({"file": name, "matching": detail})
+            continue
         try:
             if progress:
                 progress(index, "Extracting resume data")
@@ -45,9 +50,9 @@ def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
             reason = str(error)  # The shared service sanitizes SDK errors.
         except ValueError:
             reason = "Invalid structured response or unsupported evidence"
-        except Exception:
-            # Isolate unexpected per-file errors without logging private input.
-            reason = "Unable to process resume"
+        except Exception as error:
+            # Preserve the failure type without leaking SDK messages or document text.
+            reason = f"Unable to process resume ({type(error).__name__})"
         else:
             results.append(summary)
             evidence.append({"file": name, "matching": detail})

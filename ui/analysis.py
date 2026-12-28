@@ -1,14 +1,13 @@
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import streamlit as st
 
 from examples.demo_batch import JOB_TEXT
-from services.llm_service import LABELS, ProviderError, configured, use_provider
+from services.llm_service import LABELS, ProviderError, configured, model_name, use_provider
 from ui.candidates import reset_filters
 from ui.components import S, goto, mode_button, safe
 from ui.workspace import demo_documents, evaluate, screen
-from utils.file_reader import MAX_FILE_BYTES, read_resume
+from utils.file_reader import MAX_FILE_BYTES, extract_text, validate_bytes
 
 
 def set_description(text):
@@ -44,10 +43,8 @@ def upload_job():
         if file.name.lower().endswith(".txt"):
             text = file.getvalue().decode("utf-8-sig")
         else:
-            with TemporaryDirectory() as folder:
-                path = Path(folder) / ("description" + Path(file.name).suffix.lower())
-                path.write_bytes(file.getvalue())
-                text = read_resume(path)
+            data = validate_bytes(Path(file.name).suffix.lower(), file.getvalue())
+            text = extract_text(data)
         if not text.strip() or len(text) > 30000:
             raise ValueError
         set_description(text)
@@ -59,19 +56,25 @@ def analyze(docs, responses):
     with st.status("Validating documents", expanded=True) as status:
         st.write("Local validation complete")
         if S.live:
-            st.write(f"Reading job requirements with {LABELS[S.provider]}")
+            st.write(f"Checking job and resume data for {LABELS[S.provider]}")
         def update(index, stage):
             status.update(label=f"File {index} of {len(docs)} · {stage}")
 
         try:
             with use_provider(S.provider):
-                result = evaluate(docs, responses=responses, description=S.description, progress=update)
+                source = (S.provider, model_name(S.provider))
+                previous = S if S.live and S.get("analysis_source") == source else None
+                result = evaluate(docs, responses=responses, description=S.description,
+                                  progress=update, previous=previous)
         except (ValueError, ProviderError) as error:
             status.update(label="Analysis stopped", state="error")
             st.error(str(error) if isinstance(error, ProviderError) else "Invalid job input or JSON response. Check the job description and retry.")
             return
         status.update(label="Preparing reports")
         S.update(result)
+        S.analysis_source = source if S.live else None
+        S.pop("screened", None)
+        S.pop("upload_ids", None)
         S.reuse_docs = False
         S.show_job = False
         S.revision += 1
@@ -117,7 +120,8 @@ def render():
             ids = tuple(f.file_id for f in uploads)
             if ids != S.get("upload_ids"):
                 with st.spinner("Validating documents…"):
-                    S.screened = screen((file.name, file.getvalue()) for file in uploads)
+                    S.screened = screen(((file.name, file.getvalue()) for file in uploads),
+                                        S.get("screened") or S.get("analyzed_docs"))
                 S.upload_ids = ids
             docs = S.screened
             if S.get("reuse_docs") and not uploads:

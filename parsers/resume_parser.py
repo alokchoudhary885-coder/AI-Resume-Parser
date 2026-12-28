@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from schemas.resume_schema import Resume
 from services.llm_service import generate_response
 from utils.file_reader import (
-    InvalidResume, extract_text, is_duplicate, validate_file, validate_resume_text,
+    InvalidResume, extract_text, is_duplicate, validate_bytes, validate_file, validate_resume_text,
 )
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "resume_prompt.txt"
@@ -68,11 +68,16 @@ def _request_resume(resume_text: str) -> Resume:
 
 def _prepare_file(file_path: str | Path, seen: set[str] | None) -> str:
     """Validate and fingerprint the same bytes before sending extracted text."""
-    data = validate_file(file_path)
+    return _prepare_bytes(validate_file(file_path), seen)
+
+
+def _prepare_bytes(data, seen, cached_text=None):
     if seen is not None and is_duplicate(data, None, seen):
         raise InvalidResume("Duplicate resume")
-    text = extract_text(data)
-    validate_resume_text(text)
+    text = cached_text
+    if text is None:
+        text = extract_text(data)
+        validate_resume_text(text)
     if seen is not None and is_duplicate(None, text, seen):
         raise InvalidResume("Duplicate resume")
     return text
@@ -82,10 +87,14 @@ def parse_resume_file(file_path: str | Path, *, seen: set[str] | None = None) ->
     return _request_resume(_prepare_file(file_path, seen))
 
 
-def prepare_resume_file(file_path: str | Path, seen: set[str]) -> str | dict:
+def prepare_resume_file(file_path: str | Path, seen: set[str], *, data=None, cached_text=None) -> str | dict:
     """Screen an upload locally and return text or a skip record."""
     try:
-        text = _prepare_file(file_path, seen)
+        if data is None:
+            text = _prepare_file(file_path, seen)
+        else:
+            validate_bytes(Path(file_path).suffix.lower(), data)
+            text = _prepare_bytes(data, seen, cached_text)
     except InvalidResume as error:
         reason = str(error)
     except PermissionError:

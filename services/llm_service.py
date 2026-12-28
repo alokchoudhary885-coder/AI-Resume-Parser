@@ -41,7 +41,18 @@ def default_provider():
 
 def model_name(provider):
     load_dotenv(ENV_FILE, override=False, interpolate=False)
-    return os.getenv(f"{provider.upper()}_MODEL", "").strip() or MODELS[provider]
+    name = os.getenv(f"{provider.upper()}_MODEL", "").strip() or MODELS[provider]
+    if _contains_key(name):
+        return "Invalid model configuration"
+    return name
+
+
+def _contains_key(value):
+    for variable in ("GROQ_API_KEY", "GEMINI_API_KEY"):
+        key = os.getenv(variable, "").strip()
+        if key and key in value:
+            return True
+    return False
 
 
 @contextmanager
@@ -83,10 +94,14 @@ def get_client() -> genai.Client:
 
 
 def _retry_seconds(error, code):
-    headers = getattr(getattr(error, "response", None), "headers", {})
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
     value = headers.get("retry-after") or headers.get("Retry-After")
     if not value and isinstance(error, errors.APIError):
-        for detail in getattr(error, "details", None) or []:
+        details = getattr(error, "details", None) or []
+        if isinstance(details, dict):
+            payload = details.get("error", details)
+            details = payload.get("details", []) if isinstance(payload, dict) else []
+        for detail in details or []:
             if isinstance(detail, dict) and detail.get("retryDelay"):
                 value = str(detail["retryDelay"]).removesuffix("s")
                 break
@@ -138,7 +153,14 @@ def _request(provider):
         raise _api_error(provider, error) from None
     except (groq.APITimeoutError, httpx2.TimeoutException, TimeoutError):
         raise ProviderError("Network error. Request timed out.") from None
-    except (groq.APIConnectionError, httpx2.RequestError, OSError):
+    except (groq.APIConnectionError, httpx2.RequestError, OSError) as error:
+        cause = error
+        visited = set()
+        while cause is not None and id(cause) not in visited:
+            visited.add(id(cause))
+            if isinstance(cause, ConnectionResetError) or getattr(cause, "winerror", None) == 10054:
+                raise ProviderError("Network error. Connection reset by peer. Retry the affected request.") from None
+            cause = cause.__cause__
         raise ProviderError("Network error. Check your connection and try again.") from None
     except (groq.GroqError, ValueError, IndexError, AttributeError, TypeError):
         raise ProviderError("Invalid provider response or configuration.") from None
@@ -200,4 +222,6 @@ def generate_response(system_prompt: str, user_prompt: str, *,
         raise ProviderError("Provider returned an invalid text response.")
     if not text or not text.strip():
         raise ProviderError("Provider returned an empty response.")
+    if response_json_schema is not None and _contains_key(text):
+        raise ProviderError("Provider response contained a credential and was discarded.")
     return text.strip()

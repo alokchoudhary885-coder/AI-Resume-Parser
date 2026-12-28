@@ -40,8 +40,12 @@ def _categories(result: MatchingResult):
 
 
 def calculate_score(result: MatchingResult) -> float:
+    return _score(_categories(result))
+
+
+def _score(groups) -> float:
     earned = total = 0
-    for category, items in _categories(result).items():
+    for category, items in groups.items():
         if items:
             weight = WEIGHTS[category]
             points = sum(POINTS[item.match_status] for item in items)
@@ -69,8 +73,8 @@ def _matched(items):
 
 
 def generate_summary(result: MatchingResult, resume: Resume) -> dict:
-    score = calculate_score(result)
     groups = _categories(result)
+    score = _score(groups)
     skills = groups["required"] + groups["preferred"]
     duties = groups["responsibilities"]
     degrees = [entry.degree for entry in resume.education if entry.degree]

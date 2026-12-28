@@ -39,13 +39,17 @@ def validate_file(file_path: str | Path) -> bytes:
         raise FileNotFoundError(f"Resume file not found: {path.name}")
     if not path.is_file():
         raise IsADirectoryError("Expected a resume file, not a directory.")
-    extension = path.suffix.lower()
+    with path.open("rb") as stream:
+        data = stream.read(MAX_FILE_BYTES + 1)
+    return validate_bytes(path.suffix.lower(), data)
+
+
+def validate_bytes(extension: str, data: bytes) -> bytes:
+    """Apply the same signature and size checks to uploads and local files."""
     if extension in {".jpg", ".jpeg", ".png", ".webp"}:
         raise InvalidResume("Unsupported image format")
     if extension not in {".pdf", ".docx"}:
         raise InvalidResume("Unsupported resume format. Use .pdf or .docx.")
-    with path.open("rb") as stream:
-        data = stream.read(MAX_FILE_BYTES + 1)
     if not data:
         raise InvalidResume("Empty file")
     if len(data) > MAX_FILE_BYTES:
@@ -76,9 +80,11 @@ def _pdf_text(data: bytes) -> str:
         if reader.root_object["/Pages"]["/Count"] > MAX_PAGES or len(reader.pages) > MAX_PAGES:
             raise InvalidResume("PDF exceeds page limit")
         pages = []
+        length = 0
         for page in reader.pages:
             pages.append(page.extract_text() or "")
-            if sum(map(len, pages)) > MAX_TEXT_CHARS:
+            length += len(pages[-1])
+            if length > MAX_TEXT_CHARS:
                 raise InvalidResume("PDF exceeds text limit")
     except (InvalidResume, PermissionError):
         raise

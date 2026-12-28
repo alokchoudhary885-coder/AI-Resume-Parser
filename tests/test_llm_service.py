@@ -85,3 +85,34 @@ def test_live_script_offline(sdk, capsys):
         "Explain what an AI Resume Parser is in two sentences."
     )
     assert capsys.readouterr().out == "Example [REDACTED]\n"
+
+
+def test_nested_gemini_retry_delay(sdk):
+    generate = sdk.return_value.models.generate_content
+    generate.side_effect = errors.ClientError(429, {"error": {
+        "details": [{"retryDelay": "82.2s"}], "message": "private-marker"}})
+    with pytest.raises(service.ProviderError, match="83 seconds"):
+        service.generate_response("system", "question")
+    with pytest.raises(service.ProviderError, match="paused"):
+        service.generate_response("system", "question")
+    generate.assert_called_once()
+
+
+def test_reset_identified_without_echoing_payload(sdk, caplog):
+    reset = ConnectionResetError(10054, "private-marker")
+    wrapped = httpx2.ReadError("private-marker")
+    wrapped.__cause__ = reset
+    sdk.return_value.models.generate_content.side_effect = wrapped
+    with pytest.raises(service.ProviderError, match="Connection reset") as caught:
+        service.generate_response("system", "question")
+    assert "private-marker" not in str(caught.value) + caplog.text
+    sdk.return_value.models.generate_content.assert_called_once()
+
+
+def test_reject_accidental_credential_echo(sdk, monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "fake-test-key")
+    assert "fake-test-key" not in service.model_name("gemini")
+    sdk.return_value.models.generate_content.return_value.text = '{"role":"fake-test-key"}'
+    with pytest.raises(service.ProviderError, match="discarded") as caught:
+        service.generate_response("system", "question", response_json_schema={})
+    assert "fake-test-key" not in str(caught.value)

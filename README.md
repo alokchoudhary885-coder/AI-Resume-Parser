@@ -20,7 +20,15 @@ Open [HireLens locally](http://127.0.0.1:8501). The dashboard opens with an offl
 - **Analytics** shows six interactive Plotly charts for the current batch. Job skill counts refer to matched job requirements.
 - **Settings** controls theme, mode and session clearing. Switching modes clears the workspace. Starting another analysis replaces results and shortlist.
 
-The UI keeps documents in the current Streamlit session, uses temporary directories for local validation and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. It has no authentication or persistent database. Keep downloads private.
+The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. It has no authentication or persistent database. Keep downloads private.
+
+## Part 12 - Verification and reuse
+
+See [TESTING.md](TESTING.md) for the offline results, request counts, Windows reset investigation and browser limitations. Run the offline suite from the project root with `.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider`.
+
+Within the current session, changing the upload list reuses verified text for identical documents and rebuilds duplicate checks in input order. For the same provider and model, an unchanged job can reuse its parsed requirements and completed evaluations for identical resume text. An edited job requires explicit reanalysis. HireLens parses the new job and rematches the resumes, reusing validated resume fields. Clear the session to force a fresh evaluation.
+
+Keep private reports outside the repository. The ignore rules cover the dashboard download names, including numbered browser copies. If a key was exposed, revoke it, replace it locally and restart the app before running any live checks. Never paste credentials into a chat or include them in logs.
 
 ## Part 11 - HR candidate review
 

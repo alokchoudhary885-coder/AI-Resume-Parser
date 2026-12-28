@@ -12,18 +12,17 @@ from services.batch_processor import process_resumes
 from services.matching_service import match_job_resume
 
 
-def screen(files):
-    """Use generated paths so duplicate filenames and path separators are harmless."""
+def screen(files, previous=None):
+    """Reuse only validated, byte-identical uploads. Rebuild duplicate order each time."""
+    cached = {(Path(name).suffix.lower(), data): text for name, data, text in (previous or {}).values()
+              if isinstance(text, str)}
     seen, documents = set(), {}
-    with TemporaryDirectory() as directory:
-        for index, (name, data) in enumerate(files, 1):
-            suffix = Path(name).suffix.lower()
-            path = Path(directory) / f"upload-{index}{suffix if suffix in ('.pdf', '.docx') else '.bin'}"
-            path.write_bytes(data)
-            value = prepare_resume_file(path, seen)
-            if isinstance(value, dict):
-                value["file"] = Path(name).name
-            documents[path.name] = (Path(name).name, data, value)
+    for index, (name, data) in enumerate(files, 1):
+        suffix = Path(name).suffix.lower()
+        key = f"upload-{index}{suffix if suffix in ('.pdf', '.docx') else '.bin'}"
+        name = Path(name).name
+        value = prepare_resume_file(name, seen, data=data, cached_text=cached.get((suffix, data)))
+        documents[key] = (name, data, value)
     return documents
 
 
@@ -47,12 +46,24 @@ def review_fields(resume):
     return dict(skills=list(dict.fromkeys(skills)), education=list(dict.fromkeys(education)))
 
 
-def evaluate(docs, *, responses=None, description="", progress=None, retry=None):
+def evaluate(docs, *, responses=None, description="", progress=None, retry=None, previous=None):
     """Demo responses are scoped to this call. No global SDK mocks or shared results."""
     demo = responses is not None
-    parsed = {}
+    parsed, completed = {}, {}
+    if previous and not demo and not retry:
+        # Provider changes clear the workspace. Only reuse exact text in this session.
+        for key, (_, _, text) in docs.items():
+            if isinstance(text, str) and text in previous.parsed_text:
+                parsed[key] = previous.parsed_text[text]
+        if description == previous.analyzed_text:
+            prior = {text: (summary, evidence["matching"])
+                     for (_, _, text), summary, evidence in zip(
+                         previous.originals, previous.batch["batch_results"], previous.batch["batch_evidence"])}
+            completed = {key: prior[docs[key][2]] for key in parsed if docs[key][2] in prior}
     if retry:
         job, docs, parsed = retry
+    elif previous and not demo and description == previous.analyzed_text:
+        job = previous.job
     else:
         job = sample_job() if demo else parse_job_description(description)
 
@@ -67,7 +78,8 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None)
         return parsed[key]
 
     match = partial(match_job_resume, generate=mock_matching) if demo else match_job_resume
-    batch = process_resumes(job, docs, parse_file=parse_file, match=match, progress=progress)
+    batch = process_resumes(job, docs, parse_file=parse_file, match=match, progress=progress,
+                            completed=completed)
     originals, terms = [], []
     for record in batch["batch_evidence"]:
         terms.append(review_fields(parsed[record["file"]]))
@@ -80,7 +92,8 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None)
         record["file"] = docs[record["file"]][0]
     return dict(batch=batch, originals=originals, role=job.role, shortlist=set(), pending=pending,
                 job=job, analyzed_text=JOB_TEXT if demo else description, terms=terms,
-                analyzed_docs={} if demo else docs)
+                analyzed_docs={} if demo else docs,
+                parsed_text={} if demo else {docs[k][2]: value for k, value in parsed.items()})
 
 
 def retry_failed(state):
@@ -94,5 +107,6 @@ def retry_failed(state):
                                   failed=len(batch["failed_resumes"]))
     state.originals.extend(result["originals"])
     state.terms.extend(result["terms"])
+    state.parsed_text.update(result["parsed_text"])
     state.pending = result["pending"]
     state.revision += 1

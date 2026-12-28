@@ -53,3 +53,15 @@ candidates/
 *.rtf
 *.odt
 *.log
+
+# Dashboard downloads, including browser-numbered copies
+reports*.json
+results*.json
+candidate*.json
+shortlist*.json
+skipped*.json
+batch_*.json
+review_required*.json
+matching_result*.json
+final_evaluation*.json
+job.json

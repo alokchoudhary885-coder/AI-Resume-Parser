@@ -18,7 +18,8 @@ state.setdefault("live", False)
 state.setdefault("revision", 0)
 if "batch" not in state:
     with st.spinner("Preparing fictional workspace…"):
-        docs, responses = demo_documents()
+        state.sample = demo_documents()
+        docs, responses = state.sample
         state.update(evaluate(docs, responses=responses))
 
 # Keep filter values while a profile or another page hides the widgets.
