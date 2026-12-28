@@ -14,8 +14,22 @@ Windows, project virtual environment, December 28, 2026. The baseline passed 215
 - Scoring tests covered partial and unclear evidence, missing skills, overlapping periods, alternative degrees, normalized weights, rating thresholds and compact JSON. Uncertainty remains in the detailed evidence.
 - Tests checked session separation, demo folder cleanup, credential masking and fictional markers in captured logs. Live-mode uploads are validated in memory. Git checks found no tracked credentials, resumes or generated reports. Keep private exports outside the repository.
 
+## Live Groq check after key replacement confirmation
+
+One fictional job, one PDF and one DOCX were submitted to `openai/gpt-oss-120b` after the offline suite passed. The HTTP client recorded five generation requests in order.
+
+| Operation | HTTP status | Outcome |
+| --- | --- | --- |
+| Job parsing | 200 | Validated |
+| PDF parsing | 200 | Validated |
+| PDF matching | 200 | Validated, local score 100 (Excellent), human review required |
+| DOCX parsing | 200 | Validated |
+| DOCX matching | 429 | Rate limit, retry delay 10 seconds, no score |
+
+One of two evaluations completed. JSON round-trip and CSV export preserved the successful result. No automatic retries or provider switches occurred. No live documents or responses were saved. Gemini was tested offline only.
+
 ## Limits and diagnostics
 
-Live provider testing was deferred pending confirmation of credential replacement. Zero live requests were made. Live latency, quotas and output quality remain unverified. The browser connection failed, so desktop and mobile appearance, OS clipboard, external contact handlers, PDF rendering and saving downloads to disk were not verified visually.
+The browser connection failed, so desktop and mobile appearance, OS clipboard, external contact handlers, PDF rendering and saving downloads to disk were not verified visually.
 
 A Windows loopback socket reproduced WinError 10054 when the peer reset the connection. An offline test verifies that a wrapped provider reset is reported without leaking the payload or retrying automatically. The original incident lacks a traceback, so its source remains unknown. If it recurs, record the action, time and sanitized stack frames to distinguish provider traffic from a browser disconnect. Do not include keys or documents.
