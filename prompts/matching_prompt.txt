@@ -29,7 +29,9 @@ experiences index and role, cite the exact resume source, and do not count one
 record twice. Do not double-count overlapping jobs; if dates or duration are
 unclear, explain the uncertainty and prefer a conservative estimate. The numeric
 documented relevant years field is computed locally and must not be returned.
-When the job requires zero years, that does not imply additional experience.
+When minimum_experience is 0, set experience.comparison.match_status to Unclear
+with null supporting_evidence and null evidence_source. Python handles the
+zero-year rule locally. Never return Matched without evidence.
 
 Project evidence must cite projects[index] fields; certification evidence must
 cite certifications[index]. Include only evidence that supports an original job

@@ -6,24 +6,27 @@ from pathlib import Path
 
 from parsers.resume_parser import process_resume_file
 from schemas.job_schema import JobDescription
-from services.llm_service import GeminiError
+from services.llm_service import ProviderError
 from services.matching_service import match_job_resume
 from services.scoring import generate_summary
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs"
 
 
-def process_resumes(job: JobDescription, resume_files: Iterable[str | Path]) -> dict:
+def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
+                    parse_file=None, match=None, progress=None) -> dict:
     """Return separate reports in input order. Each call starts a fresh batch."""
     if not isinstance(job, JobDescription):
         raise TypeError("Provide a validated JobDescription.")
 
     seen = set()
     results, evidence, skipped, review, failed = [], [], [], [], []
-    for path in resume_files:
+    for index, path in enumerate(resume_files, 1):
         name = Path(path).name
         try:
-            resume = process_resume_file(path, seen)
+            if progress:
+                progress(index, "Extracting resume data")
+            resume = (parse_file or process_resume_file)(path, seen)
             if isinstance(resume, dict):
                 if "manual review" in resume["reason"].lower():
                     review.append({**resume, "status": "Manual Review"})
@@ -31,10 +34,14 @@ def process_resumes(job: JobDescription, resume_files: Iterable[str | Path]) -> 
                     skipped.append(resume)
                 continue
 
-            matching = match_job_resume(job, resume)
+            if progress:
+                progress(index, "Analyzing requirements")
+            matching = (match or match_job_resume)(job, resume)
+            if progress:
+                progress(index, "Calculating coverage")
             summary = generate_summary(matching, resume)
             detail = matching.model_dump(mode="json")
-        except GeminiError as error:
+        except ProviderError as error:
             reason = str(error)  # The shared service sanitizes SDK errors.
         except ValueError:
             reason = "Invalid structured response or unsupported evidence"

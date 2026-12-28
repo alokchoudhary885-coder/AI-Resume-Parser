@@ -5,6 +5,8 @@ from schemas.resume_schema import Resume
 from services.matching_service import ALIASES
 
 POINTS = {"Matched": 1, "Partial Match": 0.5, "Not Found": 0, "Unclear": 0}
+WEIGHTS = {"required": 40, "preferred": 10, "experience": 25,
+           "responsibilities": 15, "education": 10}
 SKILL_NAMES = {name: names[0] for names in ALIASES for name in names}
 
 
@@ -38,12 +40,10 @@ def _categories(result: MatchingResult):
 
 
 def calculate_score(result: MatchingResult) -> float:
-    weights = {"required": 40, "preferred": 10, "experience": 25,
-               "responsibilities": 15, "education": 10}
     earned = total = 0
     for category, items in _categories(result).items():
         if items:
-            weight = weights[category]
+            weight = WEIGHTS[category]
             points = sum(POINTS[item.match_status] for item in items)
             earned += weight * points / len(items)
             total += weight

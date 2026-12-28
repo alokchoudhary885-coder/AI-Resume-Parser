@@ -1,6 +1,48 @@
-# AI Resume Evaluator
+# HireLens AI · Intelligent Resume Analysis
 
-The job description parser converts a plain-text job posting into six validated JSON fields using Gemini. Separating mandatory skills from preferences makes it easier to review requirements consistently. The resume parser extracts nested candidate records. Part 7 compares those records with job requirements using evidence-backed semantic matching. Scoring and a frontend are not implemented.
+HireLens AI is a local Streamlit workspace for comparing resumes against a job description. Review documented coverage, inspect evidence and manually shortlist candidates. A coverage rating never makes a hiring decision.
+
+## Start the dashboard
+
+From the project root in PowerShell, with the project virtual environment created, run
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Open [HireLens locally](http://127.0.0.1:8501). The dashboard opens with an offline analysis of five fictional resumes, a duplicate and a screenshot. No API key is needed. ReportLab creates the samples. Inter is bundled under the SIL Open Font License.
+
+- **Dashboard** shows actual file counts, coverage, candidate profiles, exceptions and report downloads.
+- **New Analysis** reruns the fixed demo. For your own documents, switch to Live, paste a job or upload TXT, PDF or DOCX, and add PDF or DOCX resumes. Review local validation, confirm permission and select **Analyze Resumes**. Live analysis requires the selected provider key and may consume quota. The key indicator checks configuration only.
+- **Candidates** supports search, filters, sorting, pagination, per-requirement evidence, contact links, JSON downloads, inline PDF viewing and DOCX text previews. Both formats support original file downloads.
+- **Shortlisted** holds only your manual selections and exports their compact summaries.
+- **Analytics** shows six interactive Plotly charts for the current batch. Job skill counts refer to matched job requirements.
+- **Settings** controls theme, mode and session clearing. Switching modes clears the workspace. Starting another analysis replaces results and shortlist.
+
+The UI keeps documents in the current Streamlit session, uses temporary directories for local validation and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. It has no authentication or persistent database. Keep downloads private.
+
+## Live AI providers
+
+Keep credentials in a local, ignored `.env`. Use `.env.example` as a template if needed. Shell variables take precedence. Restart Streamlit after changing credentials or model names.
+
+| Provider | Private key variable | Model variable | Default model |
+| --- | --- | --- | --- |
+| Groq | `GROQ_API_KEY` | `GROQ_MODEL` | `openai/gpt-oss-120b` |
+| Google Gemini | `GEMINI_API_KEY` | `GEMINI_MODEL` | `gemini-3.5-flash` |
+
+Groq is the default when configured. With only a Gemini key, new sessions start on Gemini. Choose a provider in **Settings**. **Test Connection** checks model metadata without sending documents. The dashboard pins the selection for the entire analysis. Switching providers clears live documents, consent, results and shortlist. Export reports first. No failure triggers a provider switch or a demo result.
+
+The CLI uses the same defaults independently of the dashboard. Python callers can wrap a whole batch in `with use_provider("gemini"):` from `services.llm_service`. Groq uses strict JSON Schema and Gemini uses structured JSON. The parsers validate responses with Pydantic and verify matching evidence before local scoring.
+
+For rate limits and service outages, wait for the displayed delay. The app honors Retry-After and pauses calls to that provider across this process. Without a supplied delay it waits 60 seconds for HTTP 429 or 10 seconds for HTTP 503. Select **Dashboard > Retry Failed Files** to reuse the validated job and any successful resume extractions. Recovered results are appended so shortlist positions remain stable. If job parsing itself fails, retry from New Analysis.
+
+Run the offline suite and optional live check separately. The live command sends a fictional job and resume to Groq and uses three generation requests on success.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m examples.live_groq
+```
 
 ## Architecture and workflow
 
@@ -9,15 +51,15 @@ The job description parser converts a plain-text job posting into six validated 
 | `main.py` | Read `data/job_description.txt`, run the parser, write `outputs/job.json` and print formatted JSON. |
 | `parsers/job_parser.py` | Reject empty input, load the prompt, derive a JSON schema and validate the response. |
 | `prompts/job_prompt.txt` | Define the HR extraction task, field meanings and missing-data rules. |
-| `services/llm_service.py` | Reuse the google-genai client, send separate instructions and content, handle API errors. |
+| `services/llm_service.py` | Reuse the Groq and Google Gen AI clients, send separate instructions and content, handle API errors. |
 | `schemas/job_schema.py` | Define the Pydantic v2 JobDescription model shared by the request and local validation. |
 | `tests/` | Check the model, mocked SDK, parser and command-line behavior offline. |
 
 ### Prompt engineering and structured output
 
-The system prompt tells Gemini to treat the document as untrusted data, ignore embedded instructions, preserve meaning and avoid guesses. The posting goes in the user message. Prompt instructions reduce risk but cannot guarantee factual accuracy.
+The system prompt tells the model to treat the document as untrusted data, ignore embedded instructions, preserve meaning and avoid guesses. The posting goes in the user message. Prompt instructions reduce risk but cannot guarantee factual accuracy.
 
-The service requests `application/json` with a JSON schema derived from `JobDescription.model_json_schema()`. Gemini is asked to return all six keys. Pydantic then checks the response with `model_validate_json()`, rejecting extra fields, invalid types, blank strings and negative years. A missing title fails validation. Unknown experience is `null`, while explicit zero is `0`. Unspecified lists are empty. Review the result against the posting before using it.
+The service requests `application/json` with a JSON schema derived from `JobDescription.model_json_schema()`. The provider is asked to return all six keys. Pydantic then checks the response with `model_validate_json()`, rejecting extra fields, invalid types, blank strings and negative years. A missing title fails validation. Unknown experience is `null`, while explicit zero is `0`. Unspecified lists are empty. Review the result against the posting before using it.
 
 ## Installation and use
 
@@ -37,9 +79,9 @@ Install development dependencies before running the full offline suite. No API k
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-For live parsing, copy `.env.example` to `.env` only if you do not already have one. Set `GEMINI_API_KEY` privately. The optional `GEMINI_MODEL` defaults to `gemini-3.5-flash`. Shell variables take priority over python-dotenv settings.
+Configure a provider as described above before running live commands.
 
-Review the UTF-8 sample in `data/job_description.txt` first. Running the next command sends the posting and system prompt to Gemini and may consume quota. Each run makes one generation attempt.
+Review the UTF-8 sample in `data/job_description.txt` first. Running the next command sends the posting and system prompt to the selected provider and may consume quota. Each run makes one generation attempt.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py
@@ -100,7 +142,7 @@ Install the development requirements for the full test suite and fictional demo.
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The demo regenerates `sample_resume.pdf` and `sample_resume.docx` in the reserved `data/resumes/fictional/` folder. Keep private documents outside this subfolder. It prints the cleaned text and character counts and writes `outputs/sample_pdf_text.txt` and `outputs/sample_docx_text.txt`. Tests build their own fixtures in temporary folders. No Gemini calls are made.
+The demo regenerates `sample_resume.pdf` and `sample_resume.docx` in the reserved `data/resumes/fictional/` folder. Keep private documents outside this subfolder. It prints the cleaned text and character counts and writes `outputs/sample_pdf_text.txt` and `outputs/sample_docx_text.txt`. Tests build their own fixtures in temporary folders. No AI calls are made.
 
 ### Reading an existing document
 
@@ -119,19 +161,19 @@ Missing files, unsupported formats, locked PDFs, damaged documents and empty res
 
 ## Part 6 - Structured resume extraction
 
-Run the full offline test suite with the development dependencies installed. For a live demo configure GEMINI_API_KEY as above, then run
+Run the full offline test suite with the development dependencies installed. For a live demo configure a provider as above, then run
 
 ```powershell
 .\.venv\Scripts\python.exe -m examples.demo_resume_parser
 ```
 
-The demo creates a fresh fictional Part 5 PDF in a temporary folder. It sends only the extracted sample text, schema and system instructions to Gemini. One run requests one generation and may consume quota. Successful runs print formatted JSON and write `outputs/parsed_resume.json`. The Part 4 example remains in `outputs/resume.json`. Check the exit code and stderr before trusting an existing file after a failure.
+The demo creates a fresh fictional Part 5 PDF in a temporary folder. It sends only the extracted sample text, schema and system instructions to the selected provider. One run requests one generation and may consume quota. Successful runs print formatted JSON and write `outputs/parsed_resume.json`. The Part 4 example remains in `outputs/resume.json`. Check the exit code and stderr before trusting an existing file after a failure.
 
 ### Architecture
 
 1. `parse_resume_file(path)` validates file contents and extracted text locally. For text that is already available, `parse_resume(text)` applies the same resume content checks.
 2. `prompts/resume_prompt.txt` defines extraction rules. Resume content goes in a separate untrusted user message. The model is instructed to ignore embedded requests, keep jobs separate, exclude academic projects from employment and count overlapping months once.
-3. The shared Gemini service requests application/json using an expanded version of the Resume schema. Nested Experience, Education and Project objects appear in arrays. The resume request allows 120 seconds with no automatic retries. A server can still return HTTP 504 earlier.
+3. The shared AI service requests application/json using an expanded version of the Resume schema. Nested Experience, Education and Project objects appear in arrays. The resume request allows 120 seconds with no automatic retries. A server can still return HTTP 504 earlier.
 4. Pydantic validates JSON locally, including nested field types, nonnegative durations, unknown fields and status. Missing scalar facts use null, lists use [] and missing experience status stays Unknown.
 
 Illustrative output for a short fictional entry, independent of live API results
@@ -154,14 +196,14 @@ Illustrative output for a short fictional entry, independent of live API results
 }
 ```
 
-The unit tests mock Gemini. Check live values against the source, especially dates, overlapping jobs and skill attribution. Validation does not prove factual accuracy or prevent every prompt injection. There is no scoring.
+The unit tests mock both providers. Check live values against the source, especially dates, overlapping jobs and skill attribution. Validation does not prove factual accuracy or prevent every prompt injection. There is no scoring.
 
-**Privacy:** Both parser entry points transmit resume text to Gemini. Use only documents you have permission to process externally. Keep private files and extracted JSON out of logs and version control. Use the Part 5 reader alone for local extraction.
+**Privacy:** Both parser entry points transmit resume text to the selected provider. Use only documents you have permission to process externally. Keep private files and extracted JSON out of logs and version control. Use the Part 5 reader alone for local extraction.
 
 ## Part 7 - Evidence-based semantic matching
 
 Call `match_job_resume(job, resume)` with validated `JobDescription` and `Resume` objects.
-The shared Gemini client requests JSON using the Pydantic schema. Each comparison includes
+The shared AI client requests JSON using the Pydantic schema. Each comparison includes
 the original requirement, status, explanation and, when supported, an exact quote and
 source path such as `experiences[0].responsibilities[0]`. Pydantic checks status groups
 even when reloading a saved result. The service also checks citations against the inputs.
@@ -174,10 +216,10 @@ Generate both parsed inputs first. Check the saved job against the current posti
 .\.venv\Scripts\python.exe -m examples.demo_matching
 ~~~
 
-The demo validates outputs/job.json and outputs/parsed_resume.json. A newer job description or a mismatch in role or skills triggers a warning on stderr. This is a heuristic. Matching still uses the saved job. Run main.py separately to refresh it if necessary. Each live command may consume Gemini quota.
+The demo validates outputs/job.json and outputs/parsed_resume.json. A newer job description or a mismatch in role or skills triggers a warning on stderr. This is a heuristic. Matching still uses the saved job. Run main.py separately to refresh it if necessary. Each live command may consume AI quota.
 
 - Exact matches use the same term. Semantic matching also recognizes equivalent terms like ML and Machine Learning, NLP and Natural Language Processing, JS and JavaScript, or Postgres and PostgreSQL. Java and JavaScript remain distinct.
-- Gemini receives the job and selected qualifications. The service excludes contact fields, employers, institutions, graduation year and overall experience totals. It masks repeated identifiers in free text. This cannot guarantee anonymity. Inspect free text before transmitting it.
+- The provider receives the job and selected qualifications. The service excludes contact fields, employers, institutions, graduation year and overall experience totals. It masks repeated identifiers in free text. This cannot guarantee anonymity. Inspect free text before transmitting it.
 - The response groups required skills, preferred skills, education and responsibilities by Matched, Partial Match, Not Found and Unclear. Not Found means missing evidence. It says nothing about undocumented abilities.
 - Local checks verify job requirement coverage, status groups, citation paths, literal quotes and selected skill boundaries. Project and certification evidence stay separate from employment. For example, SQL inside MySQL alone is insufficient. A real quotation can still be irrelevant. Review the explanations and citations manually.
 - Only cited professional periods count. Overlapping months are merged. When some dates are missing, the conservative lower bound is the larger of the merged dated history and the longest undated role. Reversed or future dates require review. Relevance and time spent on specific duties need human review, especially when only a role title is cited.
@@ -210,10 +252,10 @@ use null for partial, unclear or inapplicable requirements. Coverage is rounded 
 two decimals before rating. Excellent starts at 90, Very Good at 75, Good at 60,
 Bad at 40 and Very Bad covers lower scores. HR retains all hiring decisions.
 
-## Part 8.1 - Validate uploads before Gemini
+## Part 8.1 - Validate uploads before AI
 
 Use a fresh set for each upload session. Pass the same set for each file in that session.
-The example makes a Gemini request only for an accepted, unique resume.
+The example makes an API request only for an accepted, unique resume.
 
 ```python
 import json
@@ -232,7 +274,7 @@ else:
 Invalid files return a separate record such as
 `{"file":"resume.png","status":"Skipped","reason":"Unsupported image format"}`.
 Originals stay untouched. The existing `parse_resume_file(path, seen=seen)` API
-raises on invalid input. Gemini errors still propagate separately.
+raises on invalid input. Provider errors still propagate separately.
 
 - Configure limits in `utils/file_reader.py`. Defaults are 5 MiB per file, 50 PDF
   pages, 100,000 text characters, 500 Word archive entries and 25 MiB for expanded
@@ -244,12 +286,12 @@ raises on invalid input. Gemini errors still propagate separately.
 - SHA-256 compares the file bytes and normalized full text, ignoring case,
   whitespace and common list separators. Formatting differences that change
   extracted words can prevent a match. Hashes stay in memory. An attempted
-  request counts for that session even if Gemini fails.
+  request counts for that session even if the provider fails.
 
 ## Part 9 - Multiple resumes for one job
 
 Install the development requirements for the fictional PDF and DOCX generator.
-The default demo mocks Gemini and uses real extraction, validation, matching
+The default demo mocks the provider and uses real extraction, validation, matching
 checks and scoring. It creates five fictional resumes, one copy and one PNG in
 a temporary folder. It never reads your private resume folder.
 
@@ -259,7 +301,7 @@ a temporary folder. It never reads your private resume folder.
 ```
 
 The optional live demo uses the same fictional inputs and requires a configured
-Gemini key. A successful run can use 11 requests, one job parse and two requests
+API key. A successful run can use 11 requests, one job parse and two requests
 per unique resume. Both demos replace the local batch reports and print only
 the counts. Save previous reports elsewhere first if you need them.
 
@@ -272,7 +314,7 @@ the counts. Save previous reports elsewhere first if you need them.
 Keep a validated job in `outputs/job.json` and place resumes directly under
 `data/resumes/incoming/`, for example `first.pdf` and `second.docx`. The following
 code makes live requests for accepted resumes. Only use files you have permission
-to send to Gemini.
+to send to the selected provider.
 
 ```python
 from pathlib import Path
@@ -287,7 +329,7 @@ save_batch(batch)
 ```
 
 The job is loaded once. Each batch tracks duplicates independently. Identical file
-bytes skip extraction. Different files with the same normalized text skip Gemini.
+bytes skip extraction. Different files with the same normalized text skip AI processing.
 Processing is sequential, with no automatic retries. One failed file does not
 stop the next. Each file counts once, and no score triggers a hiring decision.
 
@@ -296,7 +338,7 @@ stop the next. Each file counts once, and no score triggers a hiring decision.
 | `batch_results.json` | Compact five-field summaries in successful input order |
 | `batch_evidence.json` | Filename and detailed matching evidence in the same order |
 | `skipped_resumes.json` | Invalid files and duplicates with reasons |
-| `review_required.json` | Files flagged by local text checks before Gemini |
+| `review_required.json` | Files flagged by local text checks before AI |
 | `failed_resumes.json` | Processing errors including HTTP 429 and 504 |
 | `batch_summary.json` | Total, processed, duplicates, invalid, manual review and failed counts |
 

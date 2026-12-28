@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from schemas.job_schema import JobDescription
 from schemas.resume_schema import Resume
-from services.llm_service import GeminiError
+from services.llm_service import ProviderError
 from services.matching_service import match_job_resume
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +56,7 @@ def main() -> int:
         OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
         OUTPUT_FILE.write_text(formatted, encoding="utf-8")
         print(formatted)
-    except (GeminiError, OSError, ValueError, TypeError) as exc:
+    except (ProviderError, OSError, ValueError, TypeError) as exc:
         print(f"Matching failed: {exc}", file=sys.stderr)
         return 1
     return 0

@@ -1,4 +1,4 @@
-"""Extract job facts from untrusted text using Gemini structured output."""
+"""Extract job facts from untrusted text using AI structured output."""
 
 from pathlib import Path
 
@@ -17,7 +17,7 @@ def parse_job_description(job_text: str) -> JobDescription:
     if not prompt:
         raise ValueError("The system prompt is empty.")
 
-    # Ask Gemini for every field, even when Pydantic has a local default.
+    # Ask AI for every field, even when Pydantic has a local default.
     schema = JobDescription.model_json_schema()
     schema["required"] = list(schema["properties"])
     # Enforce non-blank strings locally, keeping the API schema portable.

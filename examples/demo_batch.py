@@ -14,7 +14,7 @@ from parsers.job_parser import parse_job_description
 from schemas.job_schema import JobDescription
 from schemas.resume_schema import Resume
 from services.batch_processor import process_resumes, save_batch
-from services.llm_service import GeminiError
+from services.llm_service import ProviderError
 
 JOB_TEXT = ("Backend developer. Required skills: Python and SQL. Git is preferred. "
             "Education: BCA or B.Tech. No prior experience required.")
@@ -33,10 +33,11 @@ def create_samples(folder: Path):
     for index, (name, skills, degree, years) in enumerate(PROFILES):
         resume = Resume(
             name=f"{name} Example", email=f"{name.lower()}@example.invalid",
+            phone=f"+1 202-555-010{index}", address="Example City",
             skills=skills, education=[{"degree": degree}], total_experience_years=years,
             experience_status="Experienced" if years else "Fresher",
         )
-        lines = [resume.name, resume.email, "Skills: " + ", ".join(skills),
+        lines = [resume.name, resume.email, resume.phone, resume.address, "Skills: " + ", ".join(skills),
                  f"Education: {degree}", f"Experience: {years} years ({resume.experience_status})"]
         responses["\n".join(lines)] = resume.model_dump_json()
         if index % 2 == 0:
@@ -97,14 +98,17 @@ def run_demo(live: bool = False):
         return _run_samples(sorted(folder.iterdir()), responses, live)
 
 
-def _run_samples(files, responses, live):
-    if live:
-        return process_resumes(parse_job_description(JOB_TEXT), files)
-
-    job = JobDescription(
+def sample_job():
+    return JobDescription(
         role="Backend developer", required_skills=["Python", "SQL"], preferred_skills=["Git"],
         educational_requirements=["BCA", "B.Tech"], minimum_experience=0, responsibilities=[],
     )
+
+
+def _run_samples(files, responses, live):
+    if live:
+        return process_resumes(parse_job_description(JOB_TEXT), files)
+    job = sample_job()
     with (
         patch("parsers.job_parser.generate_response", return_value=job.model_dump_json()),
         patch("parsers.resume_parser.generate_response",
@@ -116,11 +120,11 @@ def _run_samples(files, responses, live):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", action="store_true", help="Use Gemini for fictional inputs only")
+    parser.add_argument("--live", action="store_true", help="Use AI for fictional inputs only")
     args = parser.parse_args()
     try:
         batch = run_demo(args.live)
-    except GeminiError as error:
+    except ProviderError as error:
         parser.error(str(error))
     except ValueError:
         parser.error("Could not validate the demo job or sample data.")

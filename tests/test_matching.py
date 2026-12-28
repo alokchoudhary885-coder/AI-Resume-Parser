@@ -325,7 +325,7 @@ def test_rejects_incorrect_evidence_or_requirements(
 ):
     mutate(response)
     generate.return_value.text = json.dumps(response)
-    with pytest.raises(ValueError, match="Gemini output"):
+    with pytest.raises(ValueError, match="AI output"):
         service.match_job_resume(job, resume)
 
 

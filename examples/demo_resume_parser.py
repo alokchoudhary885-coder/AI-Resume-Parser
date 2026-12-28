@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from examples.demo_file_reader import create_samples
 from parsers.resume_parser import parse_resume_file
-from services.llm_service import GeminiError
+from services.llm_service import ProviderError
 
 OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "parsed_resume.json"
 
@@ -23,12 +23,12 @@ def main() -> int:
         OUTPUT.write_text(formatted, encoding="utf-8")
         print(formatted)
         return 0
-    except GeminiError as exc:
+    except ProviderError as exc:
         print(exc, file=sys.stderr)
     except OSError:
         print("Check the prompt file and local file permissions.", file=sys.stderr)
     except ValueError:
-        print("Invalid input or Gemini resume JSON. Check the sample and schema.", file=sys.stderr)
+        print("Invalid input or AI resume JSON. Check the sample and schema.", file=sys.stderr)
     except Exception:
         # Do not print raw SDK or document exceptions at the CLI boundary.
         print("Resume extraction failed unexpectedly.", file=sys.stderr)

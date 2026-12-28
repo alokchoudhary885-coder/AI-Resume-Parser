@@ -3,7 +3,7 @@
 import os
 import sys
 
-from services.llm_service import GeminiError, generate_response
+from services.llm_service import ProviderError, generate_response
 
 
 def main() -> int:
@@ -13,13 +13,16 @@ def main() -> int:
             user_prompt="Explain what an AI Resume Parser is in two sentences.",
         )
         # Only display the answer, never configuration or raw exceptions.
-        key = os.environ["GEMINI_API_KEY"].strip()
-        print(answer.replace(key, "[REDACTED]"))
+        for name in ("GROQ_API_KEY", "GEMINI_API_KEY"):
+            key = os.getenv(name, "").strip()
+            if key:
+                answer = answer.replace(key, "[REDACTED]")
+        print(answer)
         return 0
-    except GeminiError as error:
-        print(f"Gemini test failed: {error}", file=sys.stderr)
+    except ProviderError as error:
+        print(f"AI test failed: {error}", file=sys.stderr)
     except Exception:
-        print("Gemini test failed unexpectedly. Check SDK configuration.", file=sys.stderr)
+        print("AI test failed unexpectedly. Check SDK configuration.", file=sys.stderr)
     return 1
 
 

@@ -1,4 +1,4 @@
-"""Evidence-checked semantic comparison using the shared Gemini service."""
+"""Evidence-checked semantic comparison using the shared AI service."""
 
 import json
 import re
@@ -118,7 +118,7 @@ def _check_requirements(
 ) -> None:
     returned = [item.requirement for item in _requirement_items(analysis)]
     if sorted(returned) != sorted(expected):
-        raise ValueError(f"Gemini output does not preserve the original {label}.")
+        raise ValueError(f"AI output does not preserve the original {label}.")
 
 
 def _check_comparison_evidence(
@@ -132,10 +132,10 @@ def _check_comparison_evidence(
     source = comparison.evidence_source
     if (source is None or source.endswith((".start_date", ".end_date"))
             or (source_prefix and not source.startswith(source_prefix))):
-        raise ValueError("Gemini output cites unsupported resume evidence.")
+        raise ValueError("AI output cites unsupported resume evidence.")
     text = _resolve_source(source, safe_resume)
     if text is None or "[redacted]" in comparison.supporting_evidence or comparison.supporting_evidence not in text:
-        raise ValueError("Gemini output cites unsupported resume evidence.")
+        raise ValueError("AI output cites unsupported resume evidence.")
 
 
 # Require complete tokens for ambiguous names, even in longer quotations.
@@ -163,7 +163,7 @@ def _check_skill(item: RequirementComparison, safe_resume: dict[str, Any]) -> No
                     pos = occurrence.start() + token.start()
                     if re.compile(pattern, re.I).match(source, pos):
                         return
-            raise ValueError("Gemini output cites a different skill.")
+            raise ValueError("AI output cites a different skill.")
 
 
 def _check_evidence(result: MatchingResult, job: JobDescription, resume: Resume) -> None:
@@ -191,41 +191,41 @@ def _check_evidence(result: MatchingResult, job: JobDescription, resume: Resume)
             _check_skill(item, safe_resume)
     for item in _requirement_items(result.responsibilities):
         if item.evidence_source and not item.evidence_source.startswith(("experiences[", "projects[")):
-            raise ValueError("Gemini output cites unsupported responsibility evidence.")
+            raise ValueError("AI output cites unsupported responsibility evidence.")
     for item in _requirement_items(result.educational_requirements):
         if item.evidence_source and not item.evidence_source.startswith("education["):
-            raise ValueError("Gemini output cites unsupported education evidence.")
+            raise ValueError("AI output cites unsupported education evidence.")
 
     expected_experience = _experience_requirement(job.minimum_experience)
     if result.experience.minimum_required_years != job.minimum_experience:
-        raise ValueError("Gemini output does not preserve the job's experience requirement.")
+        raise ValueError("AI output does not preserve the job's experience requirement.")
     if result.experience.comparison.requirement != expected_experience:
-        raise ValueError("Gemini output does not preserve the job's experience requirement.")
+        raise ValueError("AI output does not preserve the job's experience requirement.")
     _check_comparison_evidence(result.experience.comparison, safe_resume)
 
     seen_indices: set[int] = set()
     for role in result.experience.relevant_roles:
         if role.experience_index >= len(resume.experiences):
-            raise ValueError("Gemini output cites an unknown work-history record.")
+            raise ValueError("AI output cites an unknown work-history record.")
         if role.experience_index in seen_indices:
-            raise ValueError("Gemini output repeats a work-history record.")
+            raise ValueError("AI output repeats a work-history record.")
         seen_indices.add(role.experience_index)
         prefix = f"experiences[{role.experience_index}]."
         if not role.evidence_source.startswith(prefix) or role.evidence_source.endswith(
             (".start_date", ".end_date")
         ):
-            raise ValueError("Gemini output cites unsupported work-history evidence.")
+            raise ValueError("AI output cites unsupported work-history evidence.")
         cited_role = safe_resume["experiences"][role.experience_index]["role"]
         if role.role != cited_role:
-            raise ValueError("Gemini output invents a work-history role.")
+            raise ValueError("AI output invents a work-history role.")
         evidence = _resolve_source(role.evidence_source, safe_resume)
         if evidence is None or "[redacted]" in role.supporting_evidence or role.supporting_evidence not in evidence:
-            raise ValueError("Gemini output cites unsupported work-history evidence.")
+            raise ValueError("AI output cites unsupported work-history evidence.")
 
     comparison = result.experience.comparison
     if comparison.evidence_source and comparison.evidence_source != "experience_status":
         if not any(comparison.evidence_source.startswith(f"experiences[{i}].") for i in seen_indices):
-            raise ValueError("Gemini output cites non-employment experience evidence.")
+            raise ValueError("AI output cites non-employment experience evidence.")
 
     allowed_evidence_requirements = set(
         job.required_skills
@@ -242,14 +242,14 @@ def _check_evidence(result: MatchingResult, job: JobDescription, resume: Resume)
             comparison.requirement not in allowed_evidence_requirements
             or comparison.match_status not in ("Matched", "Partial Match")
         ):
-            raise ValueError("Gemini output includes unsupported project evidence.")
+            raise ValueError("AI output includes unsupported project evidence.")
         _check_comparison_evidence(comparison, safe_resume, source_prefix="projects[")
     for comparison in result.relevant_certification_evidence:
         if (
             comparison.requirement not in allowed_evidence_requirements
             or comparison.match_status not in ("Matched", "Partial Match")
         ):
-            raise ValueError("Gemini output includes unsupported certification evidence.")
+            raise ValueError("AI output includes unsupported certification evidence.")
         _check_comparison_evidence(comparison, safe_resume, source_prefix="certifications[")
 
 
@@ -317,7 +317,7 @@ def _documented_relevant_years(
     return round(months / 12, 2)
 
 
-def match_job_resume(job: JobDescription, resume: Resume) -> MatchingResult:
+def match_job_resume(job: JobDescription, resume: Resume, *, generate=None) -> MatchingResult:
     """Match explicit job requirements to a PII-minimized resume with cited evidence."""
     if not isinstance(job, JobDescription) or not isinstance(resume, Resume):
         raise TypeError("job and resume must be validated JobDescription and Resume models.")
@@ -340,20 +340,20 @@ def match_job_resume(job: JobDescription, resume: Resume) -> MatchingResult:
         },
         ensure_ascii=False,
     )
-    raw = generate_response(
+    raw = (generate or generate_response)(
         prompt,
         user_content,
         response_json_schema=_response_schema(),
         timeout_ms=120_000,
     )
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("Gemini returned no usable matching JSON.")
+        raise ValueError("AI returned no usable matching JSON.")
     try:
         result = MatchingResult.model_validate_json(raw)
     except ValidationError as exc:
         if exc.errors(include_input=False)[0]["type"] == "json_invalid":
-            raise ValueError("Gemini returned invalid matching JSON.") from None
-        raise ValueError("Gemini output failed matching schema validation.") from None
+            raise ValueError("AI returned invalid matching JSON.") from None
+        raise ValueError("AI output failed matching schema validation.") from None
 
     _check_evidence(result, job, resume)
     return _compare_experience(result, job, resume)

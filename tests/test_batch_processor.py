@@ -94,7 +94,7 @@ def test_mixed_batch_limits_calls_and_extraction(job, samples, tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("code", [429, 504])
-def test_http_failure_continues_without_retry(job, tmp_path, monkeypatch, code):
+def test_http_failure_respects_cooldown(job, tmp_path, monkeypatch, code):
     responses = demo.create_samples(tmp_path)
     files = sorted(tmp_path.iterdir())[:3]
     client = Mock()
@@ -108,6 +108,13 @@ def test_http_failure_continues_without_retry(job, tmp_path, monkeypatch, code):
         Mock(text=parsed[2]),
     ]
     reports = batch.process_resumes(job, files)
+    if code == 429:
+        assert call.call_count == 2
+        assert reports["batch_summary"]["failed"] == 2
+        assert "429" in reports["failed_resumes"][0]["reason"]
+        assert "paused" in reports["failed_resumes"][1]["reason"]
+        assert "private-marker" not in json.dumps(reports)
+        return
     assert call.call_count == 3
     assert reports["batch_summary"]["failed"] == 1
     assert reports["batch_summary"]["processed"] == 2

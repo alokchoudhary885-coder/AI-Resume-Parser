@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from parsers.job_parser import parse_job_description
-from services.llm_service import GeminiError
+from services.llm_service import ProviderError
 
 ROOT = Path(__file__).resolve().parent
 INPUT_PATH = ROOT / "data" / "job_description.txt"
@@ -31,10 +31,10 @@ def main() -> int:
         # Avoid logging raw model output or document text.
         issue = error.errors(include_input=False)[0]
         if issue["type"] == "json_invalid":
-            message = "Gemini returned invalid JSON."
+            message = "AI returned invalid JSON."
         else:
-            message = "Gemini output failed JobDescription schema validation."
-    except (GeminiError, ValueError) as error:
+            message = "AI output failed JobDescription schema validation."
+    except (ProviderError, ValueError) as error:
         message = str(error)
 
     print(message, file=sys.stderr)

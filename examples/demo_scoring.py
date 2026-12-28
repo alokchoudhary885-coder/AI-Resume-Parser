@@ -1,4 +1,4 @@
-"""Print and save one compact evaluation without calling Gemini."""
+"""Print and save one compact evaluation without calling AI."""
 
 import json
 import sys

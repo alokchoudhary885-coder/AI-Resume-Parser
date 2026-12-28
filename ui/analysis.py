@@ -1,0 +1,120 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import streamlit as st
+
+from examples.demo_batch import JOB_TEXT
+from services.llm_service import LABELS, ProviderError, configured, use_provider
+from ui.candidates import reset_filters
+from ui.components import S, goto, mode_button, safe
+from ui.workspace import demo_documents, evaluate, screen
+from utils.file_reader import MAX_FILE_BYTES, read_resume
+
+
+def set_description(text):
+    S.description = text
+    S.jd = text
+
+
+def upload_job():
+    file = S.get("jd_upload")
+    if file is None:
+        return
+    try:
+        if file.name.lower().endswith(".txt"):
+            text = file.getvalue().decode("utf-8-sig")
+        else:
+            with TemporaryDirectory() as folder:
+                path = Path(folder) / ("description" + Path(file.name).suffix.lower())
+                path.write_bytes(file.getvalue())
+                text = read_resume(path)
+        if not text.strip() or len(text) > 30000:
+            raise ValueError
+        set_description(text)
+    except (OSError, ValueError):
+        st.toast("Use a readable job description up to 30,000 characters.")
+
+
+def analyze(docs, responses):
+    with st.status("Validating documents", expanded=True) as status:
+        st.write("Local validation complete")
+        if S.live:
+            st.write(f"Reading job requirements with {LABELS[S.provider]}")
+        def update(index, stage):
+            status.update(label=f"File {index} of {len(docs)} · {stage}")
+
+        try:
+            with use_provider(S.provider):
+                result = evaluate(docs, responses=responses, description=S.description, progress=update)
+        except (ValueError, ProviderError) as error:
+            status.update(label="Analysis stopped", state="error")
+            st.error(str(error) if isinstance(error, ProviderError) else "Invalid job input or JSON response. Check the job description and retry.")
+            return
+        status.update(label="Preparing reports")
+        S.update(result)
+        S.revision += 1
+        reset_filters()
+        status.update(label="Reports ready", state="complete")
+    goto("Dashboard")
+    S.notice = "Analysis complete"
+    st.rerun()
+
+
+def render():
+    live = S.live
+    S.setdefault("description", "" if live else JOB_TEXT)
+    if not live and "sample" not in S:
+        S.sample = demo_documents()
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.caption(f"Live · Selected resumes and job text will be sent to {LABELS[S.provider]}." if live else
+                   "Offline demo · Fixed fictional inputs. Switch to live to use your own documents.")
+        mode_button()
+    left, right = st.columns(2)
+    responses = None
+    with left, st.container(border=True):
+        st.subheader("Job Description")
+        if live:
+            with st.popover("Upload JD", icon=":material/upload_file:"):
+                st.file_uploader("Job description", type=["txt", "pdf", "docx"], key="jd_upload",
+                                 max_upload_size=5, on_change=upload_job)
+        if "jd" not in S:
+            S.jd = S.description
+        S.description = st.text_area("Job requirements", key="jd", height=260, disabled=not live,
+                                     max_chars=30000, placeholder="Paste the role, skills and responsibilities…")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.caption(f"{len(S.description):,} characters")
+            if live:
+                st.button("Load example", on_click=set_description, args=(JOB_TEXT,))
+                st.button("Clear", on_click=set_description, args=("",))
+    with right, st.container(border=True):
+        st.subheader("Upload Resumes")
+        if live:
+            uploads = st.file_uploader("Drop PDF or DOCX resumes", type=["pdf", "docx"],
+                                      label_visibility="collapsed", accept_multiple_files=True,
+                                      max_upload_size=MAX_FILE_BYTES // 1048576, key="uploads")
+            ids = tuple(f.file_id for f in uploads)
+            if ids != S.get("upload_ids"):
+                with st.spinner("Validating documents…"):
+                    S.screened = screen((file.name, file.getvalue()) for file in uploads)
+                S.upload_ids = ids
+            docs = S.screened
+        else:
+            docs, responses = S.sample
+            st.caption("Five fictional resumes, a duplicate and an image")
+        for name, data, prepared in docs.values():
+            label, color = "Validated", "green"
+            if isinstance(prepared, dict):
+                label = prepared["reason"]
+                color = "amber" if "review" in label.lower() else "red"
+            st.html(f'<div class="file"><div>{safe(name)}<small>{len(data)/1024:.1f} KB</small></div>'
+                    f'<span class="badge {color}">{safe(label)}</span></div>')
+    allowed = bool(S.description.strip()) and any(isinstance(value, str) for _, _, value in docs.values())
+    if live:
+        if not configured(S.provider):
+            st.warning(f"Configure {S.provider.upper()}_API_KEY locally to enable live analysis.")
+        consent = st.checkbox(f"I have permission to send the job and validated resume text to {LABELS[S.provider]}.", key=f"consent_{S.provider}")
+        allowed = allowed and configured(S.provider) and consent
+    st.caption("A new analysis replaces the current results and shortlist.")
+    if st.button("Analyze Resumes", type="primary", icon=":material/auto_awesome:",
+                 width="stretch", disabled=not allowed):
+        analyze(docs, responses)
