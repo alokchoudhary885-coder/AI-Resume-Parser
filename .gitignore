@@ -4,6 +4,8 @@
 !.env.example
 *.pem
 credentials*.json
+# Google OAuth downloads may be renamed
+*.json
 service-account*.json
 
 # Python environments and caches
@@ -46,6 +48,11 @@ private/
 id_rsa*
 id_ed25519*
 .streamlit/secrets.toml
+.streamlit/secrets.*.toml
+!.streamlit/secrets.example.toml
+tmp/
+temporary_uploads/
+reports/
 data/resumes/
 candidates/
 *.csv

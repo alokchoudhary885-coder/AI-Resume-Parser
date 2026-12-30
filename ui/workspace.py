@@ -1,5 +1,6 @@
 """Session-local documents and adapters for the shared batch processor."""
 
+import re
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,11 +9,21 @@ from examples.demo_batch import JOB_TEXT, create_samples, mock_matching, sample_
 from parsers.job_parser import parse_job_description
 from parsers.resume_parser import parse_resume, prepare_resume_file
 from schemas.resume_schema import Resume
-from services.batch_processor import process_resumes
+from services import access
+from services.batch_processor import _process, process_resumes
 from services.matching_service import match_job_resume
 
 
 def screen(files, previous=None):
+    access.require_hr()
+    files = list(files)
+    access.check_batch(len(files))
+    for _, data in files:
+        access.check_size(data)
+    return _screen(files, previous)
+
+
+def _screen(files, previous=None):
     """Reuse only validated, byte-identical uploads. Rebuild duplicate order each time."""
     cached = {(Path(name).suffix.lower(), data): text for name, data, text in (previous or {}).values()
               if isinstance(text, str)}
@@ -20,7 +31,7 @@ def screen(files, previous=None):
     for index, (name, data) in enumerate(files, 1):
         suffix = Path(name).suffix.lower()
         key = f"upload-{index}{suffix if suffix in ('.pdf', '.docx') else '.bin'}"
-        name = Path(name).name
+        name = re.sub(r"[^\w .()-]", "_", Path(name.replace("\\", "/")).name).strip(" .") or "upload"
         value = prepare_resume_file(name, seen, data=data, cached_text=cached.get((suffix, data)))
         documents[key] = (name, data, value)
     return documents
@@ -30,7 +41,7 @@ def demo_documents():
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         responses = create_samples(folder)
-        docs = screen((p.name, p.read_bytes()) for p in sorted(folder.iterdir()))
+        docs = _screen((p.name, p.read_bytes()) for p in sorted(folder.iterdir()))
     return docs, responses
 
 
@@ -49,6 +60,12 @@ def review_fields(resume):
 def evaluate(docs, *, responses=None, description="", progress=None, retry=None, previous=None):
     """Demo responses are scoped to this call. No global SDK mocks or shared results."""
     demo = responses is not None
+    if not demo or retry is not None:
+        inputs = retry[1] if retry is not None else docs
+        access.check_batch(len(inputs), description)
+        for _, data, _ in inputs.values():
+            access.check_size(data)
+        access.charge(analysis=True)
     parsed, completed = {}, {}
     if previous and not demo and not retry:
         # Provider changes clear the workspace. Only reuse exact text in this session.
@@ -78,8 +95,8 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None,
         return parsed[key]
 
     match = partial(match_job_resume, generate=mock_matching) if demo else match_job_resume
-    batch = process_resumes(job, docs, parse_file=parse_file, match=match, progress=progress,
-                            completed=completed)
+    run = _process if demo else process_resumes
+    batch = run(job, docs, parse_file=parse_file, match=match, progress=progress, completed=completed)
     originals, terms = [], []
     for record in batch["batch_evidence"]:
         terms.append(review_fields(parsed[record["file"]]))
@@ -98,6 +115,7 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None,
 
 def retry_failed(state):
     """Append recovered files so shortlisted indices and original documents stay aligned."""
+    access.require_hr()
     result = evaluate({}, retry=state.pending)
     batch, recovered = state.batch, result["batch"]
     for key in ("batch_results", "batch_evidence"):

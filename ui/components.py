@@ -5,10 +5,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from services.batch_processor import process_resumes
+from services import access
+from services.batch_processor import _process
 from services.scoring import WEIGHTS
 from services.llm_service import LABELS, ProviderError, check_connection, configured, model_name
-from utils.file_reader import MAX_FILE_BYTES, MAX_PAGES
+from utils.file_reader import MAX_PAGES
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 S = st.session_state
@@ -48,9 +49,11 @@ def toggle_theme():
 
 def clear(live=None):
     theme, mode, revision = S.light, S.live if live is None else live, S.revision + 1
-    provider = S.provider
+    if mode:
+        access.require_hr()
+    keep = {key: S[key] for key in ("_owner", "_usage", "_guest", "provider") if key in S}
     S.clear()
-    S.provider = provider
+    S.update(keep)
     S.update(light=theme, live=mode, revision=revision, page="New Analysis",
              batch=process_resumes_empty(), role="", originals=[], shortlist=set())
     st.toast("Workspace cleared")
@@ -58,10 +61,12 @@ def clear(live=None):
 
 def process_resumes_empty():
     from examples.demo_batch import sample_job
-    return process_resumes(sample_job(), [])
+    return _process(sample_job(), [])
 
 
 def mode_button():
+    if not access.identity():
+        return
     if S.shortlist or (S.live and S.get("job")):
         if not st.checkbox("Confirm clearing this analysis to switch modes", key="confirm_mode"):
             return
@@ -77,13 +82,54 @@ def stylesheet():
     return "<style>" + style.replace("INTER_DATA", font) + "</style>"
 
 
+def logout():
+    S.clear()
+    if st.user.get("is_logged_in"):
+        st.logout()
+
+
+def gate():
+    """Bind workspace data to the verified account across reruns."""
+    owner = access.identity()
+    if S.get("_owner") != owner or (not owner and S.get("live")):
+        S.clear()
+    if owner:
+        S._owner = owner
+        return
+    if S.get("_guest"):
+        return
+
+    st.html(stylesheet())
+    _, center, _ = st.columns([1, 2, 1])
+    with center, st.container(border=True):
+        logo = (ASSETS / "logo.svg").read_text()
+        st.html(f'<div class="welcome"><span style="background-image:{svg_url(logo)}"></span>'
+                '<div class="eyebrow">HireLens AI</div><h1>Welcome to HireLens</h1>'
+                '<p>Review candidate evidence, compare qualifications and manage your shortlist.</p></div>')
+        if st.user.get("is_logged_in"):
+            st.warning("HR access unavailable. Check account approval or sign in again.")
+            st.button("Sign out", on_click=logout, width="stretch")
+        else:
+            ready = access.google_ready()
+            if st.button("Sign in with Google", type="primary", width="stretch", disabled=not ready):
+                st.login()
+            if not ready:
+                st.caption("Google sign-in requires administrator setup.")
+        if st.button("Explore Demo", width="stretch"):
+            S._guest = True
+            st.rerun()
+        st.caption("Demo Mode uses fictional resumes. No uploads or AI requests.")
+    st.stop()
+
+
 def shell():
     if "notice" in S:
         st.toast(S.pop("notice"))
     st.html(stylesheet())
     if S.light:
         st.html('<style>body { --mode:light }</style><i id="light-mode" hidden></i>')
-    ready = configured(S.provider)
+    hr = bool(access.identity())
+    ready = hr and configured(S.provider)
     with st.sidebar:
         logo = (ASSETS / "logo.svg").read_text()
         st.html(f'<div class="brand"><span style="background-image:{svg_url(logo)}"></span>'
@@ -97,9 +143,14 @@ def shell():
                       type="primary" if S.page == name else "secondary",
                       on_click=goto, args=(name,), width="stretch")
         status = "API key configured" if ready else "API key missing"
-        st.html(f'<div class="workspace"><span class="avatar">HR</span><div>HR Workspace'
+        workspace = "HR Workspace" if hr else "Guest Workspace"
+        if not hr:
+            status = "Demo Mode"
+        st.html(f'<div class="workspace"><span class="avatar">{"HR" if hr else "G"}</span><div>{workspace}'
                 f'<small><i class="dot {"green" if ready else "amber"}"></i>{status}</small></div></div>'
                 '<div class="version">HireLens AI &nbsp; v1.0</div>')
+        st.button("Log out" if st.user.get("is_logged_in") else "Exit demo",
+                  key="logout", on_click=logout, width="stretch")
     with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
         with st.container():
             st.html(f'<h1>{S.page}</h1><div class="subtitle">{PAGES[S.page][1]}</div>')
@@ -107,10 +158,12 @@ def shell():
         st.html(f'<div class="mode {color}"><i class="dot"></i>{mode} mode</div>', width="content")
         label, icon = ("Dark mode", "dark_mode") if S.light else ("Light mode", "light_mode")
         st.button("", icon=f":material/{icon}:", help=label, key="theme", on_click=toggle_theme)
-        st.html('<span class="avatar hr">HR</span>', width="content")
+        if hr:
+            st.html('<span class="avatar hr">HR</span>', width="content")
 
 
 def switch_provider():
+    access.require_hr()
     provider = S.provider_picker
     if provider != S.provider:
         S.provider = provider
@@ -119,7 +172,8 @@ def switch_provider():
             S.page = "Settings"
 
 
-def settings():
+def provider_settings():
+    access.require_hr()
     with st.container(border=True):
         st.subheader("AI Provider")
         locked = S.live and S.get("job") is not None
@@ -140,6 +194,12 @@ def settings():
             except ProviderError as error:
                 st.error(str(error))
 
+
+def settings():
+    if access.identity():
+        provider_settings()
+    else:
+        st.info("Demo Mode only. Sign in with an approved HR account for live analysis.")
     with st.container(border=True):
         st.subheader("Preferences")
         st.write("Light theme" if S.light else "Dark theme")
@@ -150,11 +210,12 @@ def settings():
         mode_button()
     with st.container(border=True):
         st.subheader("Analysis rules")
-        st.write(f"PDF and DOCX · {MAX_FILE_BYTES // 1048576} MB per file · {MAX_PAGES} PDF pages")
+        st.write(f"PDF and DOCX · {access.limit('MAX_FILE_MB')} MB per file · {MAX_PAGES} PDF pages")
         st.write(" · ".join(f"{k.title()} {v}%" for k, v in WEIGHTS.items()))
         st.caption("Weights adjust for applicable requirements. All hiring decisions stay with HR.")
     with st.container(border=True):
         st.subheader("Session data")
         st.caption("Removes this session’s results, uploads and shortlist. Original files stay on your device.")
+        st.subheader("Clear All Data")
         if st.checkbox("Confirm clearing this workspace"):
             st.button("Clear session data", on_click=clear, icon=":material/delete_outline:")

@@ -1,21 +1,19 @@
 """Synchronous provider adapters. Only explicit requests contact the selected API."""
 
 import math
-import os
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
-from functools import lru_cache
-from pathlib import Path
+from functools import lru_cache, wraps
 
 import groq
 import httpx2
-from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 
-ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+from services import access
+
 DEFAULT_MODEL = "gemini-3.5-flash"
 MODELS = {"groq": "openai/gpt-oss-120b", "gemini": DEFAULT_MODEL}
 LABELS = {"groq": "Groq GPT-OSS-120B", "gemini": "Google Gemini"}
@@ -31,8 +29,7 @@ GeminiError = ProviderError  # Compatibility for existing callers.
 
 
 def configured(provider):
-    load_dotenv(ENV_FILE, override=False, interpolate=False)
-    return bool(os.getenv(f"{provider.upper()}_API_KEY", "").strip())
+    return bool(access.setting(f"{provider.upper()}_API_KEY"))
 
 
 def default_provider():
@@ -40,8 +37,7 @@ def default_provider():
 
 
 def model_name(provider):
-    load_dotenv(ENV_FILE, override=False, interpolate=False)
-    name = os.getenv(f"{provider.upper()}_MODEL", "").strip() or MODELS[provider]
+    name = access.setting(f"{provider.upper()}_MODEL") or MODELS[provider]
     if _contains_key(name):
         return "Invalid model configuration"
     return name
@@ -49,7 +45,7 @@ def model_name(provider):
 
 def _contains_key(value):
     for variable in ("GROQ_API_KEY", "GEMINI_API_KEY"):
-        key = os.getenv(variable, "").strip()
+        key = access.setting(variable)
         if key and key in value:
             return True
     return False
@@ -67,19 +63,29 @@ def use_provider(provider):
         _selected.reset(token)
 
 
-@lru_cache(maxsize=1)
+def _guarded_client(factory):
+    cached = lru_cache(maxsize=1)(factory)
+
+    @wraps(factory)
+    def client():
+        access.require_hr()
+        return cached()
+
+    client.cache_clear = cached.cache_clear
+    return client
+
+
+@_guarded_client
 def groq_client():
     if not configured("groq"):
         raise ProviderError("Missing GROQ_API_KEY. Configure it locally.")
-    return groq.Groq(api_key=os.environ["GROQ_API_KEY"].strip(), max_retries=0, timeout=60)
+    return groq.Groq(api_key=access.setting("GROQ_API_KEY"), max_retries=0, timeout=60)
 
 
-@lru_cache(maxsize=1)
+@_guarded_client
 def get_client() -> genai.Client:
     """Create the client on first use and reuse it for later requests."""
-    # Existing environment variables take priority over local .env values.
-    load_dotenv(ENV_FILE, override=False, interpolate=False)
-    key = os.getenv("GEMINI_API_KEY", "").strip()
+    key = access.setting("GEMINI_API_KEY")
     if not key:
         raise GeminiError("Missing GEMINI_API_KEY. Set it in .env or the environment.")
 
@@ -144,9 +150,14 @@ def _api_error(provider, error):
 
 @contextmanager
 def _request(provider):
+    access.require_hr()
     remaining = math.ceil(_deadlines.get(provider, 0) - time.monotonic())
     if remaining > 0:
         raise ProviderError(f"{LABELS[provider]} paused. Retry after {remaining} seconds.")
+    try:
+        access.charge()
+    except access.LimitReached as error:
+        raise ProviderError(str(error)) from None
     try:
         yield
     except (errors.APIError, groq.APIStatusError) as error:
@@ -168,6 +179,7 @@ def _request(provider):
 
 def check_connection(provider):
     """Read model metadata only. Groq model IDs can contain a slash."""
+    access.require_hr()
     model = model_name(provider)
     with _request(provider):
         if provider == "groq":
@@ -213,6 +225,7 @@ def generate_response(system_prompt: str, user_prompt: str, *,
                       response_json_schema: dict | None = None,
                       timeout_ms: int | None = None) -> str:
     """Parsers validate the returned JSON against their original Pydantic models."""
+    access.require_hr()
     provider = _selected.get() or default_provider()
     generate = _groq if provider == "groq" else _gemini
     with _request(provider):

@@ -36,4 +36,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from services.access import run_cli
+
+    sys.exit(run_cli(main))

@@ -11,8 +11,13 @@ toolbarMode = "minimal"
 showErrorDetails = "none"
 
 [browser]
+serverAddress = "localhost"
 gatherUsageStats = false
 
 [server]
+port = 8501
+maxUploadSize = 5
+enableXsrfProtection = true
+enableCORS = true
 address = "127.0.0.1"
 headless = true

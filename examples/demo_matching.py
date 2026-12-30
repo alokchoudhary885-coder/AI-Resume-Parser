@@ -63,4 +63,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from services.access import run_cli
+
+    raise SystemExit(run_cli(main))

@@ -15,7 +15,7 @@ def sdk(monkeypatch):
     service.get_client.cache_clear()
     monkeypatch.setenv("GEMINI_API_KEY", "fake-test-key")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
-    with patch.object(service, "load_dotenv"), patch.object(service.genai, "Client") as factory:
+    with patch.object(service.access, "load_dotenv"), patch.object(service.genai, "Client") as factory:
         factory.return_value.models.generate_content.return_value.text = "  Success  "
         yield factory
     service.get_client.cache_clear()

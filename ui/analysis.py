@@ -3,11 +3,12 @@ from pathlib import Path
 import streamlit as st
 
 from examples.demo_batch import JOB_TEXT
+from services import access
 from services.llm_service import LABELS, ProviderError, configured, model_name, use_provider
 from ui.candidates import reset_filters
 from ui.components import S, goto, mode_button, safe
 from ui.workspace import demo_documents, evaluate, screen
-from utils.file_reader import MAX_FILE_BYTES, extract_text, validate_bytes
+from utils.file_reader import extract_text, validate_bytes
 
 
 def set_description(text):
@@ -36,20 +37,22 @@ def edit_job():
 
 
 def upload_job():
+    access.require_hr()
     file = S.get("jd_upload")
     if file is None:
         return
     try:
+        access.check_size(file.getvalue())
         if file.name.lower().endswith(".txt"):
             text = file.getvalue().decode("utf-8-sig")
         else:
             data = validate_bytes(Path(file.name).suffix.lower(), file.getvalue())
             text = extract_text(data)
-        if not text.strip() or len(text) > 30000:
+        if not text.strip() or len(text) > access.limit("MAX_JD_CHARS"):
             raise ValueError
         set_description(text)
     except (OSError, ValueError):
-        st.toast("Use a readable job description up to 30,000 characters.")
+        st.toast("Use a readable job description within the configured limits.")
 
 
 def analyze(docs, responses):
@@ -66,6 +69,10 @@ def analyze(docs, responses):
                 previous = S if S.live and S.get("analysis_source") == source else None
                 result = evaluate(docs, responses=responses, description=S.description,
                                   progress=update, previous=previous)
+        except access.LimitReached as error:
+            status.update(label="Analysis paused", state="error")
+            st.warning(str(error))
+            return
         except (ValueError, ProviderError) as error:
             status.update(label="Analysis stopped", state="error")
             st.error(str(error) if isinstance(error, ProviderError) else "Invalid job input or JSON response. Check the job description and retry.")
@@ -87,12 +94,14 @@ def analyze(docs, responses):
 
 def render():
     live = S.live
+    if live:
+        access.require_hr()
     S.setdefault("description", "" if live else JOB_TEXT)
     if not live and "sample" not in S:
         S.sample = demo_documents()
     with st.container(horizontal=True, vertical_alignment="center"):
         st.caption(f"Live · Selected resumes and job text will be sent to {LABELS[S.provider]}." if live else
-                   "Offline demo · Fixed fictional inputs. Switch to live to use your own documents.")
+                   "Demo Mode · Fixed fictional inputs only.")
         mode_button()
     left, right = st.columns(2)
     responses = None
@@ -101,11 +110,11 @@ def render():
         if live:
             with st.popover("Upload JD", icon=":material/upload_file:"):
                 st.file_uploader("Job description", type=["txt", "pdf", "docx"], key="jd_upload",
-                                 max_upload_size=5, on_change=upload_job)
+                                 max_upload_size=access.limit("MAX_FILE_MB"), on_change=upload_job)
         if "jd" not in S:
             S.jd = S.description
         S.description = st.text_area("Job requirements", key="jd", on_change=update_draft, height=260, disabled=not live,
-                                     max_chars=30000, placeholder="Paste the role, skills and responsibilities…")
+                                     max_chars=access.limit("MAX_JD_CHARS") if live else None, placeholder="Paste the role, skills and responsibilities…")
         with st.container(horizontal=True, vertical_alignment="center"):
             st.caption(f"{len(S.description):,} characters")
             if live:
@@ -116,7 +125,14 @@ def render():
         if live:
             uploads = st.file_uploader("Drop PDF or DOCX resumes", type=["pdf", "docx"],
                                       label_visibility="collapsed", accept_multiple_files=True,
-                                      max_upload_size=MAX_FILE_BYTES // 1048576, key="uploads")
+                                      max_upload_size=access.limit("MAX_FILE_MB"), key="uploads")
+            try:
+                access.check_batch(len(uploads), S.description)
+                for upload in uploads:
+                    access.check_size(upload.getvalue())
+            except access.LimitReached as error:
+                st.warning(str(error))
+                return
             ids = tuple(f.file_id for f in uploads)
             if ids != S.get("upload_ids"):
                 with st.spinner("Validating documents…"):

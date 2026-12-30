@@ -11,7 +11,7 @@ From the project root in PowerShell, with the project virtual environment create
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Open [HireLens locally](http://127.0.0.1:8501). The dashboard opens with an offline analysis of five fictional resumes, a duplicate and a screenshot. No API key is needed. ReportLab creates the samples. Inter is bundled under the SIL Open Font License.
+Open [HireLens locally](http://localhost:8501) and select **Explore Demo**. The dashboard opens with an offline analysis of five fictional resumes, a duplicate and a screenshot. No API key is needed. ReportLab creates the samples. Inter is bundled under the SIL Open Font License.
 
 - **Dashboard** shows actual file counts, coverage, candidate profiles, exceptions and report downloads.
 - **New Analysis** reruns the fixed demo. For your own documents, switch to Live, paste a job or upload TXT, PDF or DOCX, and add PDF or DOCX resumes. Review local validation, confirm permission and select **Analyze Resumes**. Live analysis requires the selected provider key and may consume quota. The key indicator checks configuration only.
@@ -20,7 +20,20 @@ Open [HireLens locally](http://127.0.0.1:8501). The dashboard opens with an offl
 - **Analytics** shows six interactive Plotly charts for the current batch. Job skill counts refer to matched job requirements.
 - **Settings** controls theme, mode and session clearing. Switching modes clears the workspace. Starting another analysis replaces results and shortlist.
 
-The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. It has no authentication or persistent database. Keep downloads private.
+The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. There is no persistent database. Keep downloads private.
+
+### Google sign-in on Windows
+
+Stop Streamlit first. Use the Google **Web application** OAuth client with the exact authorized redirect URI `http://localhost:8501/oauth2callback`. Keep the downloaded JSON outside the repository. After installing requirements, run from the project root in PowerShell
+
+```powershell
+.\.venv\Scripts\python.exe .\setup_google.py
+if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe -m streamlit run app.py }
+```
+
+Select the JSON in the Windows picker. If no HR allowlist exists, enter your approved Google email in the local dialog. The script writes the client settings and a fresh random cookie secret to the ignored `.streamlit/secrets.toml` with Windows access restricted to your account. Rerunning rotates the cookie secret and invalidates existing sessions. Other settings are retained. Never share or commit the JSON, secrets file or `.env`.
+
+Open [localhost](http://localhost:8501) using that hostname throughout login. Select **Sign in with Google**, then **Switch to live**. Only verified Google emails in the comma-separated `HR_EMAILS` setting are authorized. To change access, edit the top-level setting above `[auth]` and restart. Streamlit secrets take precedence over shell variables and `.env`. Guests can still use **Explore Demo** without uploads, private downloads or AI requests.
 
 ## Part 12 - Verification and reuse
 

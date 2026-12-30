@@ -1,8 +1,8 @@
 """Run explicitly with python test_llm.py. Pytest collection stays offline."""
 
-import os
 import sys
 
+from services.access import setting
 from services.llm_service import ProviderError, generate_response
 
 
@@ -14,7 +14,7 @@ def main() -> int:
         )
         # Only display the answer, never configuration or raw exceptions.
         for name in ("GROQ_API_KEY", "GEMINI_API_KEY"):
-            key = os.getenv(name, "").strip()
+            key = setting(name)
             if key:
                 answer = answer.replace(key, "[REDACTED]")
         print(answer)
@@ -27,4 +27,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from services.access import run_cli
+
+    sys.exit(run_cli(main))

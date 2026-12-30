@@ -2,16 +2,31 @@
 import socket
 
 import pytest
-from services import llm_service as service
+import streamlit as st
+from services import access, llm_service as service
+
+
+@pytest.fixture
+def operator():
+    return True
 
 
 @pytest.fixture(autouse=True)
-def isolated_environment(monkeypatch, tmp_path):
+def isolated_environment(monkeypatch, tmp_path, operator):
     def block_network(*args, **kwargs):
         raise AssertionError("Offline test attempted an external connection")
 
     monkeypatch.setattr(socket, "create_connection", block_network)
-    monkeypatch.setattr(service, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(access, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(access, "secret", lambda name: None)
+    for name in (*access.DEFAULTS, "HR_EMAILS"):
+        monkeypatch.delenv(name, raising=False)
+    # Existing backend and dashboard tests run as a fictional approved operator.
+    # Security tests exercise the actual authorization checks separately.
+    if operator:
+        monkeypatch.setattr(access, "identity", lambda: "test-hr")
+        st.session_state.clear()
+        st.session_state["_owner"] = "test-hr"
     monkeypatch.setattr(service, "_deadlines", {})
     for name in ("GROQ_API_KEY", "GROQ_MODEL", "GEMINI_API_KEY", "GEMINI_MODEL"):
         monkeypatch.delenv(name, raising=False)

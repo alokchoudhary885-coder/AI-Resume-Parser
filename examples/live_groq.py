@@ -22,8 +22,10 @@ def main():
 
 
 if __name__ == "__main__":
+    from services.access import run_cli
+
     try:
-        main()
+        run_cli(main)
     except ProviderError as error:
         raise SystemExit(str(error)) from None
     except ValueError:

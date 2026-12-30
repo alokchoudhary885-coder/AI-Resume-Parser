@@ -6,6 +6,7 @@ from pathlib import Path
 
 from parsers.resume_parser import process_resume_file
 from schemas.job_schema import JobDescription
+from services import access
 from services.llm_service import ProviderError
 from services.matching_service import match_job_resume
 from services.scoring import generate_summary
@@ -15,7 +16,16 @@ OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs"
 
 def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
                     parse_file=None, match=None, progress=None, completed=None) -> dict:
-    """Return separate reports in input order. Each call starts a fresh batch."""
+    """Authorized entry point for live file batches."""
+    access.require_hr()
+    files = list(resume_files)
+    if not access.is_local():
+        access.check_batch(len(files))
+    return _process(job, files, parse_file=parse_file, match=match, progress=progress, completed=completed)
+
+
+def _process(job, resume_files, *, parse_file=None, match=None, progress=None, completed=None):
+    """Shared sequential processing for live and fixed demo data."""
     if not isinstance(job, JobDescription):
         raise TypeError("Provide a validated JobDescription.")
 
@@ -79,6 +89,7 @@ def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
 
 def save_batch(batch: dict, folder: Path = OUTPUT_DIR) -> None:
     """Replace the previous reports, including empty lists, after each run."""
+    access.require_hr()
     folder.mkdir(parents=True, exist_ok=True)
     for report, contents in batch.items():
         path = folder / f"{report}.json"

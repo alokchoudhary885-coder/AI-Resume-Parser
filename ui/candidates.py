@@ -5,6 +5,8 @@ from urllib.parse import quote
 
 import streamlit as st
 
+from services import access
+from ui import exports
 from ui.exports import csv_report
 from ui.components import COLORS, S, badge, goto, safe
 
@@ -94,6 +96,8 @@ def contact_links(person):
 
 
 def contact(person, index):
+    if not access.identity():
+        return
     call, mail = contact_links(person)
     for label, url, icon in [("Call", call, "call"), ("Email", mail, "mail")]:
         if url:
@@ -113,6 +117,8 @@ def download_name(filename):
 
 
 def profile(i):
+    if S.live:
+        access.require_hr()
     row = S.batch["batch_results"][i]
     match = S.batch["batch_evidence"][i]["matching"]
     person = row["candidate_details"]
@@ -162,16 +168,20 @@ def profile(i):
         st.html('<div class="contacts">' + "".join(f"<div><small>{k}</small>{v}</div>" for k, v in fields) + "</div>")
         with st.container(horizontal=True):
             contact(person, i)
-            st.download_button("Candidate JSON", json.dumps(row, indent=2), "candidate.json",
+            exports.download("Candidate JSON", json.dumps(row, indent=2), "candidate.json",
                                "application/json", icon=":material/download:", on_click="ignore")
             filename, data, text = S.originals[i]
             mime = ("application/pdf" if filename.lower().endswith(".pdf") else
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            st.download_button("Original resume", data, download_name(filename), mime, icon=":material/description:", on_click="ignore")
+            exports.download("Original resume", data, download_name(filename), mime, icon=":material/description:", on_click="ignore")
         call, mail = contact_links(person)
-        copy_contacts(data=[person["phone"] if call else None, person["email"] if mail else None], key=f"copy_{i}")
+        if access.identity():
+            copy_contacts(data=[person["phone"] if call else None, person["email"] if mail else None], key=f"copy_{i}")
         if filename.lower().endswith(".pdf") and st.checkbox("View original PDF"):
-            st.pdf(data, alt="Original resume")
+            if S.live:
+                exports.private_file("Preview PDF", data, "resume.pdf", "application/pdf", preview=True)
+            else:
+                st.pdf(data, alt="Original resume")
         if filename.lower().endswith(".docx"):
             with st.expander("View resume text"):
                 st.text(text)
@@ -304,7 +314,7 @@ def shortlisted():
             st.caption(f"Page {S.saved_page + 1} of {pages}")
             st.button("Previous", disabled=not start, on_click=move_saved, args=(-1,))
             st.button("Next", disabled=S.saved_page + 1 >= pages, on_click=move_saved, args=(1,))
-    st.download_button("Download shortlisted summaries", json.dumps(selected, indent=2),
+    exports.download("Download shortlisted summaries", json.dumps(selected, indent=2),
                        "shortlist.json", "application/json", on_click="ignore")
-    st.download_button("Download shortlisted CSV", csv_report(selected), "shortlist.csv",
+    exports.download("Download shortlisted CSV", csv_report(selected), "shortlist.csv",
                        "text/csv", on_click="ignore")

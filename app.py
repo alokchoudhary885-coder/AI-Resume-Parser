@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from services import access
 from services.llm_service import default_provider
 from ui import analysis, analytics, candidates, components, dashboard
 from ui.workspace import demo_documents, evaluate
@@ -9,9 +10,10 @@ from ui.workspace import demo_documents, evaluate
 st.set_page_config(page_title="HireLens AI · Intelligent Resume Analysis", layout="wide",
                    page_icon=components.ASSETS / "logo.svg", initial_sidebar_state="expanded")
 
+components.gate()
 state = st.session_state
 if "provider" not in state:
-    state.provider = default_provider()
+    state.provider = default_provider() if access.identity() else "groq"
 state.setdefault("page", "Dashboard")
 state.setdefault("light", False)
 state.setdefault("live", False)
@@ -41,4 +43,11 @@ if analysis.changed_job() and state.page not in ("New Analysis", "Settings"):
     st.button("Review edits", on_click=components.goto, args=("New Analysis",))
     st.button("Discard edits", on_click=analysis.discard_edits)
 else:
-    pages[state.page]()
+    try:
+        if state.live:
+            access.require_hr()
+        pages[state.page]()
+    except access.AccessDenied:
+        state.clear()
+        st.warning("HR authorization expired. Sign in again.")
+        st.stop()

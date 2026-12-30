@@ -133,4 +133,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from services.access import run_cli
+
+    run_cli(main)

@@ -1,11 +1,13 @@
 import json
 
+from services import access
 from services.llm_service import LABELS, use_provider
 from ui.workspace import retry_failed
 
 import streamlit as st
 
 from ui import analysis, analytics, candidates
+from ui import exports
 from ui.exports import csv_report
 from ui.components import S, clear, goto, safe, svg_url
 
@@ -20,6 +22,7 @@ METRICS = [
 
 
 def start_live_edit():
+    access.require_hr()
     text = S.analyzed_text
     clear(True)
     analysis.set_description(text)
@@ -40,7 +43,7 @@ def job_details():
         st.text(S.analyzed_text)
         if S.live:
             st.button("Edit Job Description", on_click=analysis.edit_job)
-        else:
+        elif access.identity():
             st.caption("The demo is fixed. Editing opens Live mode and clears demo results.")
             if st.checkbox("Confirm switching to Live to edit this example"):
                 st.button("Edit Job Description", on_click=start_live_edit)
@@ -87,7 +90,11 @@ def render():
         st.caption(f"Retry sends failed files only to {LABELS[S.provider]} using the original job.")
         if st.button("Retry Failed Files"):
             with st.spinner("Retrying failed files"), use_provider(S.provider):
-                retry_failed(S)
+                try:
+                    retry_failed(S)
+                except access.LimitReached as error:
+                    st.warning(str(error))
+                    return
                 S.notice = f"Retry complete. {counts['failed']} files still failed."
             st.rerun()
     if counts["total_files"]:
@@ -95,11 +102,11 @@ def render():
         rows = S.batch["batch_results"]
         skipped = S.batch["skipped_resumes"]
         with st.container(horizontal=True):
-            st.download_button("Download batch reports", json.dumps(S.batch, indent=2), "reports.json",
+            exports.download("Download batch reports", json.dumps(S.batch, indent=2), "reports.json",
                                "application/json", on_click="ignore")
-            st.download_button("Complete results JSON", json.dumps(rows, indent=2), "results.json",
+            exports.download("Complete results JSON", json.dumps(rows, indent=2), "results.json",
                                "application/json", disabled=not rows, on_click="ignore")
-            st.download_button("Download CSV", csv_report(rows), "results.csv", "text/csv",
+            exports.download("Download CSV", csv_report(rows), "results.csv", "text/csv",
                                disabled=not rows, on_click="ignore")
-            st.download_button("Skipped files report", json.dumps(skipped, indent=2), "skipped.json",
+            exports.download("Skipped files report", json.dumps(skipped, indent=2), "skipped.json",
                                "application/json", disabled=not skipped, on_click="ignore")

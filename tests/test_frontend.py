@@ -355,8 +355,10 @@ def test_mixed_upload_through_dashboard_and_downloads(app, tmp_path, monkeypatch
     app.button(key="nav_Settings").click().run()
     app.selectbox(key="provider_picker").select("groq").run()
     app.button(key="switch_mode").click().run()
-    download = Mock(wraps=st.download_button)
-    monkeypatch.setattr(st, "download_button", download)
+    from ui import exports
+    download = Mock(wraps=exports.download)
+    monkeypatch.setattr(exports, "download", download)
+    monkeypatch.setattr(st, "download_button", Mock(side_effect=AssertionError("No public media")))
     app.file_uploader(key="jd_upload").set_value(("job.txt", demo.JOB_TEXT.encode(), "text/plain"))
     app.file_uploader(key="uploads").set_value(uploads)
     app.checkbox(key="consent_groq").check().run()
