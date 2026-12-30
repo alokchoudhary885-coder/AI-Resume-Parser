@@ -9,7 +9,7 @@ from examples.demo_batch import JOB_TEXT, create_samples, mock_matching, sample_
 from parsers.job_parser import parse_job_description
 from parsers.resume_parser import parse_resume, prepare_resume_file
 from schemas.resume_schema import Resume
-from services import access
+from services import access, jobs
 from services.batch_processor import _process, process_resumes
 from services.matching_service import match_job_resume
 
@@ -117,14 +117,21 @@ def retry_failed(state):
     """Append recovered files so shortlisted indices and original documents stay aligned."""
     access.require_hr()
     result = evaluate({}, retry=state.pending)
-    batch, recovered = state.batch, result["batch"]
+    batch, recovered = state.batch.copy(), result["batch"]
     for key in ("batch_results", "batch_evidence"):
-        batch[key].extend(recovered[key])
+        batch[key] = batch[key] + recovered[key]
     batch["failed_resumes"] = recovered["failed_resumes"]
-    batch["batch_summary"].update(processed=len(batch["batch_results"]),
+    batch["batch_summary"] = dict(batch["batch_summary"], processed=len(batch["batch_results"]),
                                   failed=len(batch["failed_resumes"]))
+    terms = state.terms + result["terms"]
+    if getattr(state, "job_id", None):
+        saved = dict(batch=batch, terms=terms, job=state.job, analyzed_text=state.analyzed_text,
+                     shortlist=state.shortlist)
+        _, state.job_version = jobs.save_analysis(
+            saved, state.analysis_source, state.job_id, state.job_version, confirm=True)
+    state.batch = batch
     state.originals.extend(result["originals"])
-    state.terms.extend(result["terms"])
+    state.terms = terms
     state.parsed_text.update(result["parsed_text"])
     state.pending = result["pending"]
     state.revision += 1

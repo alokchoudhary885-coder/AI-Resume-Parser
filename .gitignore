@@ -72,3 +72,9 @@ review_required*.json
 matching_result*.json
 final_evaluation*.json
 job.json
+
+# Local job database, journals and backups
+*.sqlite*
+*.db
+*.db-*
+*.db.*

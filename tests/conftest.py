@@ -3,7 +3,7 @@ import socket
 
 import pytest
 import streamlit as st
-from services import access, llm_service as service
+from services import access, jobs, llm_service as service
 
 
 @pytest.fixture
@@ -16,6 +16,7 @@ def isolated_environment(monkeypatch, tmp_path, operator):
     def block_network(*args, **kwargs):
         raise AssertionError("Offline test attempted an external connection")
 
+    monkeypatch.setattr(jobs, "DATABASE", tmp_path / "private" / "test.sqlite3")
     monkeypatch.setattr(socket, "create_connection", block_network)
     monkeypatch.setattr(access, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(access, "secret", lambda name: None)

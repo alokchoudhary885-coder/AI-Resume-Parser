@@ -95,7 +95,8 @@ def render():
                 except access.LimitReached as error:
                     st.warning(str(error))
                     return
-                S.notice = f"Retry complete. {counts['failed']} files still failed."
+                remaining = S.batch["batch_summary"]["failed"]
+                S.notice = f"Retry complete. {remaining} files still failed."
             st.rerun()
     if counts["total_files"]:
         st.subheader("Export reports")

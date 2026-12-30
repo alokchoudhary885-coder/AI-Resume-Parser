@@ -14,13 +14,14 @@ From the project root in PowerShell, with the project virtual environment create
 Open [HireLens locally](http://localhost:8501) and select **Explore Demo**. The dashboard opens with an offline analysis of five fictional resumes, a duplicate and a screenshot. No API key is needed. ReportLab creates the samples. Inter is bundled under the SIL Open Font License.
 
 - **Dashboard** shows actual file counts, coverage, candidate profiles, exceptions and report downloads.
+- **Manage Jobs** lets approved HR users create jobs and reopen saved results.
 - **New Analysis** reruns the fixed demo. For your own documents, switch to Live, paste a job or upload TXT, PDF or DOCX, and add PDF or DOCX resumes. Review local validation, confirm permission and select **Analyze Resumes**. Live analysis requires the selected provider key and may consume quota. The key indicator checks configuration only.
 - **Candidates** supports search, filters, sorting, pagination, per-requirement evidence, contact links, JSON downloads, inline PDF viewing and DOCX text previews. Both formats support original file downloads.
 - **Shortlisted** holds only your manual selections and exports their compact summaries.
 - **Analytics** shows six interactive Plotly charts for the current batch. Job skill counts refer to matched job requirements.
 - **Settings** controls theme, mode and session clearing. Switching modes clears the workspace. Starting another analysis replaces results and shortlist.
 
-The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Export needed results before refreshing or ending your session. Use this app on a trusted local machine. There is no persistent database. Keep downloads private.
+The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Live results are saved locally. Keep the database and downloads private.
 
 ### Google sign-in on Windows
 
@@ -34,6 +35,19 @@ if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe -m streamlit run app.py }
 Select the JSON in the Windows picker. If no HR allowlist exists, enter your approved Google email in the local dialog. The script writes the client settings and a fresh random cookie secret to the ignored `.streamlit/secrets.toml` with Windows access restricted to your account. Rerunning rotates the cookie secret and invalidates existing sessions. Other settings are retained. Never share or commit the JSON, secrets file or `.env`.
 
 Open [localhost](http://localhost:8501) using that hostname throughout login. Select **Sign in with Google**, then **Switch to live**. Only verified Google emails in the comma-separated `HR_EMAILS` setting are authorized. To change access, edit the top-level setting above `[auth]` and restart. Streamlit secrets take precedence over shell variables and `.env`. Guests can still use **Explore Demo** without uploads, private downloads or AI requests.
+
+## Part 13 - Manage Jobs and SQLite
+
+1. Sign in with an approved Google account. Open **Manage Jobs > Create a job**, enter a title and description, then select **Save job**. This opens the existing live upload screen.
+2. Upload resumes, confirm permission and run **Analyze Resumes**. The active job appears in the sidebar. Starting a live analysis without a selected job automatically creates one using the parsed role.
+3. Return to **Manage Jobs** to see candidate and shortlist counts. Choose **Upload resumes** for an empty job or **View results** for a saved analysis. Use **New Analysis** to replace that job's batch after confirmation. Shortlist changes save immediately.
+4. Under **Job details and editing**, renaming keeps existing results. Changing an analyzed description requires confirmation to clear that job's results and shortlist. Alternatively, edit from the dashboard and confirm reanalysis. Deleting a job requires separate confirmation.
+
+SQLite is included with Python. HireLens creates `private/hirelens.sqlite3` automatically. After a refresh, restart or logout, sign in with the same account and reopen the job on this machine. Session clearing leaves saved jobs intact. Explore Demo uses fictional data and never saves to SQLite.
+
+The app scopes jobs to the verified Google subject. The database contains job descriptions, candidate contact details, matching evidence, scores, search fields, filenames and shortlists. It is unencrypted. Restrict filesystem access to trusted operators and protect any backups. The private directory, SQLite files and credentials are ignored by Git.
+
+Original uploads, full extracted resume text and retry caches stay in the active session. Switching jobs releases them. Reopen saved results without AI calls, or upload files again for a new analysis. Changes in another tab may require reopening the job to avoid overwriting newer work.
 
 ## Part 12 - Verification and reuse
 
@@ -63,7 +77,7 @@ Keep credentials in a local, ignored `.env`. Use `.env.example` as a template if
 | Groq | `GROQ_API_KEY` | `GROQ_MODEL` | `openai/gpt-oss-120b` |
 | Google Gemini | `GEMINI_API_KEY` | `GEMINI_MODEL` | `gemini-3.5-flash` |
 
-Groq is the default when configured. With only a Gemini key, new sessions start on Gemini. Choose a provider in **Settings**. **Test Connection** checks model metadata without sending documents. The dashboard pins the selection for the entire analysis. Switching providers clears live documents, consent, results and shortlist. Export reports first. No failure triggers a provider switch or a demo result.
+Groq is the default when configured. With only a Gemini key, new sessions start on Gemini. Choose a provider in **Settings**. **Test Connection** checks model metadata without sending documents. The dashboard pins the selection for the entire analysis. Switching providers closes the active workspace and clears uploads and consent. Saved jobs remain available. No failure triggers a provider switch or a demo result.
 
 The CLI uses the same defaults independently of the dashboard. Python callers can wrap a whole batch in `with use_provider("gemini"):` from `services.llm_service`. Groq uses strict JSON Schema and Gemini uses structured JSON. The parsers validate responses with Pydantic and verify matching evidence before local scoring.
 

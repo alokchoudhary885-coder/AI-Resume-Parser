@@ -3,7 +3,7 @@ from pathlib import Path
 import streamlit as st
 
 from examples.demo_batch import JOB_TEXT
-from services import access
+from services import access, jobs
 from services.llm_service import LABELS, ProviderError, configured, model_name, use_provider
 from ui.candidates import reset_filters
 from ui.components import S, goto, mode_button, safe
@@ -33,7 +33,7 @@ def discard_edits():
 def edit_job():
     goto("New Analysis")
     set_description(S.get("description", S.analyzed_text))
-    S.reuse_docs = True
+    S.reuse_docs = bool(S.get("analyzed_docs"))
 
 
 def upload_job():
@@ -55,7 +55,7 @@ def upload_job():
         st.toast("Use a readable job description within the configured limits.")
 
 
-def analyze(docs, responses):
+def analyze(docs, responses, confirm=False):
     with st.status("Validating documents", expanded=True) as status:
         st.write("Local validation complete")
         if S.live:
@@ -78,6 +78,11 @@ def analyze(docs, responses):
             st.error(str(error) if isinstance(error, ProviderError) else "Invalid job input or JSON response. Check the job description and retry.")
             return
         status.update(label="Preparing reports")
+        if S.live:
+            S.job_id, S.job_version = jobs.save_analysis(
+                result, source, S.get("job_id"), S.get("job_version"), confirm=confirm)
+            S.setdefault("job_title", result["role"])
+            result["role"] = S.job_title
         S.update(result)
         S.analysis_source = source if S.live else None
         S.pop("screened", None)
@@ -103,6 +108,11 @@ def render():
         st.caption(f"Live · Selected resumes and job text will be sent to {LABELS[S.provider]}." if live else
                    "Demo Mode · Fixed fictional inputs only.")
         mode_button()
+    if live:
+        if S.get("job_id"):
+            st.text(f"Saving to job #{S.job_id} · {S.job_title}")
+        else:
+            st.caption("Live analysis saves a new job using the parsed title. Select an existing job in Manage Jobs.")
     left, right = st.columns(2)
     responses = None
     with left, st.container(border=True):
@@ -162,10 +172,11 @@ def render():
     if changed_job():
         st.warning("Job changed. Previous results are hidden until reanalysis or discard.")
         st.button("Discard edits", on_click=discard_edits)
+    confirm = False
     if S.shortlist or (live and S.get("job")):
         confirm = st.checkbox("Replace the current analysis and shortlist", key=f"replace_{S.revision}")
         allowed = allowed and confirm
     st.caption("A new analysis replaces the current results and shortlist.")
     if st.button("Reanalyze Resumes" if changed_job() else "Analyze Resumes", type="primary", icon=":material/auto_awesome:",
                  width="stretch", disabled=not allowed):
-        analyze(docs, responses)
+        analyze(docs, responses, confirm)

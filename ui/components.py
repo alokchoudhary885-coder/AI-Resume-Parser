@@ -15,6 +15,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 S = st.session_state
 PAGES = {
     "Dashboard": ("grid_view", "Your recruitment overview"),
+    "Manage Jobs": ("work", "Your saved roles, results and shortlists"),
     "New Analysis": ("add_circle", "Compare resumes against one job description"),
     "Candidates": ("group", "Explore results and review supporting evidence"),
     "Shortlisted": ("bookmark_border", "Your manually saved candidates"),
@@ -136,12 +137,17 @@ def shell():
                 '<div>HireLens <b>AI</b><small>Intelligent Resume Analysis</small></div></div>')
         st.html('<div class="eyebrow navtitle">Workspace</div>')
         for name, (icon, _) in PAGES.items():
+            if name == "Manage Jobs" and not hr:
+                continue
             if name == "Settings":
                 st.html('<div class="navline"></div>')
             label = f"Shortlisted ({len(S.shortlist)})" if name == "Shortlisted" else name
             st.button(label, icon=f":material/{icon}:", key="nav_" + name.replace(" ", ""),
                       type="primary" if S.page == name else "secondary",
                       on_click=goto, args=(name,), width="stretch")
+        if hr and S.live and S.get("job_id"):
+            st.caption("Active job")
+            st.text(S.job_title)
         status = "API key configured" if ready else "API key missing"
         workspace = "HR Workspace" if hr else "Guest Workspace"
         if not hr:
@@ -181,7 +187,7 @@ def provider_settings():
             locked = not st.checkbox("Confirm clearing this analysis to change provider")
         st.selectbox("Select AI Provider", disabled=locked, options=list(LABELS), index=list(LABELS).index(S.provider),
                      format_func=LABELS.get, key="provider_picker", on_change=switch_provider)
-        st.caption("Changing providers clears live uploads, results, consent and shortlist.")
+        st.caption("Changing providers closes the current workspace. Reopen saved jobs in Manage Jobs.")
         st.write("Active AI Provider", LABELS[S.provider])
         st.text(f"Active Model Name  {model_name(S.provider)}")
         ready = configured(S.provider)
@@ -206,7 +212,7 @@ def settings():
         st.button("Change theme", on_click=toggle_theme, icon=":material/contrast:")
         st.write(f"Live · Documents are sent to {LABELS[S.provider]} on analysis" if S.live
                  else "Demo · Fictional documents only, offline analysis")
-        st.caption("Switching modes clears results, uploads and the shortlist.")
+        st.caption("Switching modes clears the session. Saved jobs remain in Manage Jobs.")
         mode_button()
     with st.container(border=True):
         st.subheader("Analysis rules")
@@ -215,7 +221,7 @@ def settings():
         st.caption("Weights adjust for applicable requirements. All hiring decisions stay with HR.")
     with st.container(border=True):
         st.subheader("Session data")
-        st.caption("Removes this session’s results, uploads and shortlist. Original files stay on your device.")
-        st.subheader("Clear All Data")
+        st.caption("Removes this session’s results, uploads and shortlist. Saved jobs remain in Manage Jobs.")
+        st.subheader("Clear session data")
         if st.checkbox("Confirm clearing this workspace"):
             st.button("Clear session data", on_click=clear, icon=":material/delete_outline:")

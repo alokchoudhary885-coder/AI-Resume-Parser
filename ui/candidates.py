@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 import streamlit as st
 
-from services import access
+from services import access, jobs
 from ui import exports
 from ui.exports import csv_report
 from ui.components import COLORS, S, badge, goto, safe
@@ -28,10 +28,14 @@ def details(person):
 
 def toggle(index):
     saved = index in S.shortlist
-    if saved:
-        S.shortlist.remove(index)
-    else:
-        S.shortlist.add(index)
+    updated = S.shortlist.symmetric_difference({index})
+    if S.live and S.get("job_id"):
+        try:
+            S.job_version = jobs.save_shortlist(S.job_id, S.job_version, updated)
+        except (jobs.JobError, access.AccessDenied):
+            S.notice = "Shortlist not saved. Reopen the job in Manage Jobs."
+            return
+    S.shortlist = updated
     st.toast("Removed from shortlist" if saved else "Added to shortlist")
 
 
@@ -170,19 +174,22 @@ def profile(i):
             contact(person, i)
             exports.download("Candidate JSON", json.dumps(row, indent=2), "candidate.json",
                                "application/json", icon=":material/download:", on_click="ignore")
-            filename, data, text = S.originals[i]
-            mime = ("application/pdf" if filename.lower().endswith(".pdf") else
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            exports.download("Original resume", data, download_name(filename), mime, icon=":material/description:", on_click="ignore")
+            if not S.originals:
+                st.caption("Original resumes are available only during the upload session.")
+            else:
+                filename, data, text = S.originals[i]
+                mime = ("application/pdf" if filename.lower().endswith(".pdf") else
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                exports.download("Original resume", data, download_name(filename), mime, icon=":material/description:", on_click="ignore")
         call, mail = contact_links(person)
         if access.identity():
             copy_contacts(data=[person["phone"] if call else None, person["email"] if mail else None], key=f"copy_{i}")
-        if filename.lower().endswith(".pdf") and st.checkbox("View original PDF"):
+        if S.originals and filename.lower().endswith(".pdf") and st.checkbox("View original PDF"):
             if S.live:
                 exports.private_file("Preview PDF", data, "resume.pdf", "application/pdf", preview=True)
             else:
                 st.pdf(data, alt="Original resume")
-        if filename.lower().endswith(".docx"):
+        if S.originals and filename.lower().endswith(".docx"):
             with st.expander("View resume text"):
                 st.text(text)
 

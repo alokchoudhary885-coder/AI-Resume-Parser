@@ -2,9 +2,9 @@
 
 import streamlit as st
 
-from services import access
+from services import access, jobs
 from services.llm_service import default_provider
-from ui import analysis, analytics, candidates, components, dashboard
+from ui import analysis, analytics, candidates, components, dashboard, jobs as job_page
 from ui.workspace import demo_documents, evaluate
 
 st.set_page_config(page_title="HireLens AI · Intelligent Resume Analysis", layout="wide",
@@ -32,6 +32,7 @@ for key in candidates.FILTERS:
 components.shell()
 pages = {
     "Dashboard": dashboard.render,
+    "Manage Jobs": job_page.render,
     "New Analysis": analysis.render,
     "Candidates": candidates.render,
     "Shortlisted": candidates.shortlisted,
@@ -46,7 +47,13 @@ else:
     try:
         if state.live:
             access.require_hr()
+            if state.get("job_id") and state.page != "Manage Jobs":
+                jobs.check_version(state.job_id, state.job_version)
         pages[state.page]()
+    except jobs.JobError as error:
+        st.warning(str(error))
+        if state.get("job_id"):
+            st.button("Return to saved jobs", on_click=job_page.reset_workspace)
     except access.AccessDenied:
         state.clear()
         st.warning("HR authorization expired. Sign in again.")
