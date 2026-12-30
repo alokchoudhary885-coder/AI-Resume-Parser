@@ -20,7 +20,8 @@ Open [HireLens locally](http://localhost:8501) and sign in with an approved Goog
 - **Candidates** supports search, filters, sorting, pagination, per-requirement evidence, contact links, JSON downloads, inline PDF viewing and DOCX text previews. Both formats support original file downloads.
 - **Shortlisted** holds only your manual selections and exports their compact summaries.
 - **Analytics** shows six interactive Plotly charts for the current batch. Job skill counts refer to matched job requirements.
-- **Settings** controls the provider and session clearing. Use the sun or moon in the header to change theme. Starting another analysis replaces results and shortlist.
+- **Settings** controls the provider and session clearing. Use the sun or moon in the header to change theme. Use the fullscreen icon beside the theme button to enter or exit fullscreen in supported browsers. Esc also exits fullscreen.
+- Collapse the sidebar to expand the workspace. On phones the navigation opens over the page. Cards, charts and candidate rows adapt to the available space when you resize or zoom.
 
 The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Live results are saved locally. Keep the database and downloads private.
 

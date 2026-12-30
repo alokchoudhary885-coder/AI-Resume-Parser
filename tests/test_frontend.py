@@ -527,3 +527,16 @@ def test_interrupted_replacement_preserves_saved_shortlist(empty_app, monkeypatc
     assert page.session_state["batch"]["batch_summary"]["failed"] == 1
     assert match.call_count == 2
     parse.assert_called_once()
+
+
+def test_dashboard_heading_and_fullscreen_survive_theme_change(app):
+    app.session_state["job_title"] = app.session_state["role"]
+    app.run()
+    for light in (False, True):
+        if light:
+            app.button(key="theme").click().run()
+        markup = [item.proto.body for item in app.get("html")]
+        assert sum("requestFullscreen()" in body for body in markup) == 1
+        assert sum(app.session_state["role"] in body for body in markup) == 1
+        assert any("<h1>Dashboard</h1>" in body for body in markup)
+        assert app.session_state["light"] == light

@@ -26,7 +26,8 @@ def job_details():
     job = S.job
     with st.container(border=True):
         st.subheader("Job description")
-        st.text(job.role)
+        if job.role != S.role:
+            st.text(job.role)
         candidates.chips("Required skills", job.required_skills, "green")
         candidates.chips("Preferred skills", job.preferred_skills, "blue")
         minimum = job.minimum_experience

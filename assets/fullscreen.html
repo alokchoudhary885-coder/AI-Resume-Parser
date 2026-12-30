@@ -1,0 +1,26 @@
+<button class="hl-fullscreen" type="button" aria-label="Enter fullscreen" aria-pressed="false">
+</button>
+<script>
+(() => {
+  const button = document.querySelector('.hl-fullscreen');
+  if (!button) return;
+  function sync() {
+    const active = Boolean(document.fullscreenElement);
+    button.title = active ? 'Exit fullscreen' : 'Enter fullscreen';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  sync();
+  document.removeEventListener('fullscreenchange', window.hireLensFullscreen);
+  window.hireLensFullscreen = sync;
+  document.addEventListener('fullscreenchange', sync);
+  button.onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      button.title = 'Fullscreen unavailable in this browser';
+    }
+  };
+})();
+</script>

@@ -296,7 +296,6 @@ def shortlisted():
         st.info("Use the bookmark on a candidate to save their profile here.")
         st.button("Browse candidates", on_click=goto, args=("Candidates",))
         return
-    st.subheader(f"Shortlisted candidates ({len(S.shortlist)})")
     indices = sorted(S.shortlist)
     selected = [S.batch["batch_results"][i] for i in indices]
     size = 6

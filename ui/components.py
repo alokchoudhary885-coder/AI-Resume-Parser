@@ -103,6 +103,11 @@ def gate():
     st.stop()
 
 
+def fullscreen_toggle():
+    # Only static, bundled markup may run JavaScript. Keep user data out of this element.
+    st.html(ASSETS / "fullscreen.html", width="content", unsafe_allow_javascript=True)
+
+
 def shell():
     if "notice" in S:
         st.toast(S.pop("notice"))
@@ -128,9 +133,10 @@ def shell():
         st.button("Log out", icon=":material/logout:", key="logout", on_click=logout, width="stretch")
     with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
         with st.container():
-            context = S.get("job_title") if S.page not in ("Manage Jobs", "Settings") else None
+            context = S.get("job_title") if S.page not in ("Dashboard", "Manage Jobs", "Settings") else None
             subtitle = safe(context) if context else PAGES[S.page][1]
             st.html(f'<h1>{S.page}</h1><div class="subtitle">{subtitle}</div>')
+        fullscreen_toggle()
         label, icon = ("Dark mode", "dark_mode") if S.light else ("Light mode", "light_mode")
         st.button("", icon=f":material/{icon}:", help=label, key="theme", on_click=toggle_theme)
 
