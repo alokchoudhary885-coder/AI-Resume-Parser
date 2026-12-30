@@ -128,11 +128,9 @@ def test_saved_job_workflow(login, monkeypatch):
     monkeypatch.setattr(st, "logout", Mock(side_effect=st.user.clear))
     click(page, "Log out")
     assert "job_id" not in page.session_state
-    click(page, "Explore Demo")
+    assert "Explore Demo" not in [b.label for b in page.button]
     assert "Manage Jobs" not in [b.label for b in page.button]
-    assert page.session_state["batch"]["batch_summary"]["processed"] == 5
-    assert not page.session_state["live"]
-    page.button(key="save_1").click().run()
+    assert "batch" not in page.session_state
     login("first")
     page = app()
     click(page, "Manage Jobs")
@@ -174,3 +172,27 @@ def test_stale_tab_cannot_replace_newer_shortlist(login):
     assert page.session_state["shortlist"] == {2}
     page.button(key="save_2").click().run()
     assert not jobs.load(job_id)["shortlist"]
+
+
+def test_dashboard_scores_are_owner_scoped(login):
+    import json
+    documents, responses = workspace.demo_documents()
+    results = workspace.evaluate(documents, responses=responses)
+    jobs.save_analysis(results, ("groq", "offline"), None, None, confirm=False)
+    jobs.create("Unfilled", "Role with no uploads")
+    empty, saved = jobs.list_jobs(with_scores=True)
+    assert json.loads(empty["scores"]) == []
+    assert len(json.loads(saved["scores"])) == saved["candidates"] == 5
+    assert "scores" not in jobs.list_jobs()[0].keys()
+    login("second")
+    assert not jobs.list_jobs(with_scores=True)
+
+
+def test_dashboard_graphs():
+    from ui.insights import distribution, pipeline
+    assert "Awaiting upload" in pipeline([])
+    assert "No results" in pipeline([dict(analyzed=1, candidates=0, shortlisted=0)])
+    markup = distribution([0, 19.9, 20, 40, 60, 80, 100])
+    assert markup.count("<b>2</b><i") == 2
+    assert "Excellent<b>1</b>" in markup
+    assert "Very Bad<b>3</b>" in markup

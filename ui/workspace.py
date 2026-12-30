@@ -57,7 +57,7 @@ def review_fields(resume):
     return dict(skills=list(dict.fromkeys(skills)), education=list(dict.fromkeys(education)))
 
 
-def evaluate(docs, *, responses=None, description="", progress=None, retry=None, previous=None):
+def evaluate(docs, *, responses=None, description="", progress=None, retry=None, previous=None, checkpoint=None):
     """Demo responses are scoped to this call. No global SDK mocks or shared results."""
     demo = responses is not None
     if not demo or retry is not None:
@@ -66,7 +66,10 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None,
         for _, data, _ in inputs.values():
             access.check_size(data)
         access.charge(analysis=True)
-    parsed, completed = {}, {}
+    checkpoint = {} if checkpoint is None else checkpoint
+    parsed = checkpoint.setdefault("parsed", {})
+    matches = checkpoint.setdefault("matches", {})
+    completed = {}
     if previous and not demo and not retry:
         # Provider changes clear the workspace. Only reuse exact text in this session.
         for key, (_, _, text) in docs.items():
@@ -78,11 +81,15 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None,
                          previous.originals, previous.batch["batch_results"], previous.batch["batch_evidence"])}
             completed = {key: prior[docs[key][2]] for key in parsed if docs[key][2] in prior}
     if retry:
-        job, docs, parsed = retry
+        job, docs, parsed, matches = retry
+    elif "job" in checkpoint:
+        job = checkpoint["job"]
     elif previous and not demo and description == previous.analyzed_text:
         job = previous.job
     else:
         job = sample_job() if demo else parse_job_description(description)
+
+    checkpoint["job"] = job
 
     def parse_file(key, seen):
         prepared = docs[key][2]
@@ -96,7 +103,8 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None,
 
     match = partial(match_job_resume, generate=mock_matching) if demo else match_job_resume
     run = _process if demo else process_resumes
-    batch = run(job, docs, parse_file=parse_file, match=match, progress=progress, completed=completed)
+    batch = run(job, docs, parse_file=parse_file, match=match, progress=progress,
+                completed=completed, matches=matches)
     originals, terms = [], []
     for record in batch["batch_evidence"]:
         terms.append(review_fields(parsed[record["file"]]))
@@ -104,7 +112,11 @@ def evaluate(docs, *, responses=None, description="", progress=None, retry=None,
         record["file"] = name
         originals.append((name, data, text))
     failed = {row["file"]: docs[row["file"]] for row in batch["failed_resumes"]}
-    pending = (job, failed, {k: parsed[k] for k in failed if k in parsed}) if failed and not demo else None
+    pending = None
+    if failed and not demo:
+        unfinished = {k: parsed[k] for k in failed if k in parsed}
+        pending = (job, failed, unfinished,
+                   {k: matches[k] for k in failed if k in matches})
     for record in batch["failed_resumes"]:
         record["file"] = docs[record["file"]][0]
     return dict(batch=batch, originals=originals, role=job.role, shortlist=set(), pending=pending,

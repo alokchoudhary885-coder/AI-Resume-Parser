@@ -10,7 +10,7 @@ from ui import workspace
 
 
 @pytest.fixture
-def app(monkeypatch):
+def empty_app(monkeypatch):
     client = Mock(side_effect=AssertionError("No network in frontend tests"))
     monkeypatch.setattr(llm_service, "get_client", client)
     monkeypatch.setattr(llm_service, "groq_client", client)
@@ -19,6 +19,21 @@ def app(monkeypatch):
     yield page
     assert not page.exception
     client.assert_not_called()
+
+
+@pytest.fixture
+def app(empty_app, monkeypatch):
+    from ui import exports
+    docs, responses = workspace.demo_documents()
+    for key, value in workspace.evaluate(docs, responses=responses).items():
+        empty_app.session_state[key] = value
+    monkeypatch.setattr(exports, "private_file", Mock(wraps=exports.private_file))
+    return empty_app.run()
+
+
+def downloads():
+    from ui import exports
+    return [call.args[0] for call in exports.private_file.call_args_list]
 
 
 def test_dashboard_and_analytics(app):
@@ -32,7 +47,7 @@ def test_dashboard_and_analytics(app):
 def test_profile_and_shortlist(app):
     app.button(key="view_0").click().run()
     assert app.session_state["profile"] == 0
-    assert len(app.get("download_button")) == 2
+    assert "Candidate JSON" in downloads() and "Original resume" in downloads()
     app.button(key="save_0").click().run()
     app.button(key="nav_Shortlisted").click().run()
     assert app.session_state["shortlist"] == {0}
@@ -52,12 +67,12 @@ def test_filters_and_pagination(app):
     assert app.button(key="view_0")
 
 
-def test_analysis_and_mode_isolation(app):
+def test_real_workspace_starts_empty(empty_app):
+    app = empty_app
+    assert button(app, "Create a job")
+    assert "sample" not in app.session_state
     app.button(key="nav_NewAnalysis").click().run()
-    next(b for b in app.button if b.label == "Analyze Resumes").click().run()
-    assert app.session_state["page"] == "Dashboard"
-    app.button(key="nav_Settings").click().run()
-    app.button(key="switch_mode").click().run()
+    assert not any(b.label in ("Load example", "Switch to demo") for b in app.button)
     assert app.session_state["live"]
     assert not app.session_state["batch"]["batch_results"]
     assert not app.session_state["originals"]
@@ -79,7 +94,7 @@ def test_screen_same_names_and_invalid():
 
 def test_clear_session(app):
     app.button(key="nav_Settings").click().run()
-    app.checkbox[0].check().run()
+    next(c for c in app.checkbox if c.label == "Confirm clearing this workspace").check().run()
     next(b for b in app.button if b.label == "Clear session data").click().run()
     assert app.session_state["batch"]["batch_summary"]["total_files"] == 0
     assert not app.session_state["originals"]
@@ -102,11 +117,12 @@ def test_live_adapter_only_sends_valid_unique_documents(monkeypatch):
     assert progress.call_args_list[2].args == (1, "Calculating coverage")
 
 
-def test_provider_selection_and_consent(app, monkeypatch):
+def test_provider_selection_and_consent(empty_app, monkeypatch):
+    app = empty_app
     monkeypatch.setenv("GROQ_API_KEY", "offline")
     app.button(key="nav_Settings").click().run()
     app.selectbox(key="provider_picker").select("groq").run()
-    app.button(key="switch_mode").click().run()
+    app.button(key="nav_NewAnalysis").click().run()
     assert "Groq" in app.checkbox[0].label
     app.checkbox[0].check().run()
     app.button(key="nav_Settings").click().run()
@@ -194,12 +210,12 @@ def test_manual_sort_and_ratings(app):
 
 
 def test_exports_and_session_isolation(app):
-    labels = [d.label for d in app.get("download_button")]
+    labels = downloads()
     assert {"Complete results JSON", "Download CSV", "Skipped files report"} <= set(labels)
     app.button(key="save_0").click().run()
     app.button(key="nav_Shortlisted").click().run()
     assert app.button(key="nav_Shortlisted").label.endswith("(1)")
-    assert "Download shortlisted CSV" in [d.label for d in app.get("download_button")]
+    assert "Download shortlisted CSV" in downloads()
     other = AppTest.from_file("../app.py", default_timeout=25).run()
     assert not other.session_state["shortlist"]
     assert app.session_state["originals"] is not other.session_state["originals"]
@@ -208,7 +224,8 @@ def test_exports_and_session_isolation(app):
     assert app.session_state["shortlist"] == {0}
 
 
-def test_live_edit_and_explicit_reanalysis(app, monkeypatch):
+def test_live_edit_and_explicit_reanalysis(empty_app, monkeypatch):
+    app = empty_app
     docs, responses = workspace.demo_documents()
     job = Mock(return_value=workspace.sample_job())
     parse = Mock(side_effect=lambda text: workspace.Resume.model_validate_json(responses[text]))
@@ -218,7 +235,7 @@ def test_live_edit_and_explicit_reanalysis(app, monkeypatch):
     monkeypatch.setattr(workspace, "match_job_resume",
                         lambda j, r: real_match(j, r, generate=workspace.mock_matching))
     app.button(key="nav_Settings").click().run()
-    app.button(key="switch_mode").click().run()
+    app.button(key="nav_NewAnalysis").click().run()
     app.text_area(key="jd").set_value("Original job")
     app.file_uploader(key="uploads").set_value([("example.pdf", docs["upload-1.pdf"][1], "application/pdf")])
     app.checkbox[0].check().run()
@@ -250,8 +267,7 @@ def test_live_edit_and_explicit_reanalysis(app, monkeypatch):
 
 def test_contacts_and_missing_actions(app, monkeypatch):
     import streamlit as st
-    preview = Mock(wraps=st.pdf)
-    monkeypatch.setattr(st, "pdf", preview)
+    from ui import exports
     from ui.candidates import contact_links
     assert contact_links({"phone": "+1 (202) 555-0111", "email": "a+b@example.invalid"}) == (
         "tel:+12025550111", "mailto:a%2Bb@example.invalid")
@@ -261,7 +277,8 @@ def test_contacts_and_missing_actions(app, monkeypatch):
     app.button(key="view_0").click().run()
     assert button(app, "Call").disabled and button(app, "Email").disabled
     app.checkbox[0].check().run()
-    preview.assert_called_once_with(app.session_state["originals"][0][1], alt="Original resume")
+    assert "Preview PDF" in downloads()
+    assert exports.private_file.call_args.kwargs["preview"]
     assert not app.warning
 
 
@@ -271,11 +288,12 @@ def test_docx_profile_and_download(app):
     filename, data, text = app.session_state["originals"][1]
     assert filename.endswith(".docx") and data.startswith(b"PK")
     assert text in [item.value for item in app.text]
-    assert "Original resume" in [b.label for b in app.get("download_button")]
+    assert "Original resume" in downloads()
     assert download_name("../nested/unsafe\u202ename.docx") == "_nested_unsafe_name.docx"
 
 
-def test_dashboard_retry_click(app, monkeypatch):
+def test_dashboard_retry_click(empty_app, monkeypatch):
+    app = empty_app
     docs, responses = workspace.demo_documents()
     first = {"upload-1.pdf": docs["upload-1.pdf"]}
     monkeypatch.setattr(workspace, "parse_job_description", lambda _: workspace.sample_job())
@@ -288,8 +306,17 @@ def test_dashboard_retry_click(app, monkeypatch):
     for key, value in result.items():
         app.session_state[key] = value
     app.session_state["live"] = True
+    provider = app.session_state["provider"]
+    llm_service._deadlines[provider] = llm_service.time.monotonic() + 38
     app.run()
+    assert button(app, "Retry Failed Files").disabled
+    assert any("Retry available in" in item.value for item in app.warning)
+    assert parse.call_count == 1
+    llm_service._deadlines.clear()
+    app.run()
+    assert not button(app, "Retry Failed Files").disabled
     button(app, "Retry Failed Files").click().run()
+    app.run()
     assert app.session_state["batch"]["batch_summary"]["failed"] == 0
     assert "Python" in app.session_state["terms"][0]["skills"]
     assert visible(app) == ["view_0"]
@@ -315,7 +342,8 @@ def test_csv_and_search_metadata():
     assert workspace.review_fields(resume) == {"education": ["Robotics"], "skills": ["C++", "Rust"]}
 
 
-def test_mixed_upload_through_dashboard_and_downloads(app, tmp_path, monkeypatch, caplog):
+def test_mixed_upload_through_dashboard_and_downloads(empty_app, tmp_path, monkeypatch, caplog):
+    app = empty_app
     """Only the Groq SDK response is replaced. Exercise the real parsers and reports."""
     import csv
     import json
@@ -354,7 +382,7 @@ def test_mixed_upload_through_dashboard_and_downloads(app, tmp_path, monkeypatch
     monkeypatch.setattr(llm_service, "groq_client", lambda: client)
     app.button(key="nav_Settings").click().run()
     app.selectbox(key="provider_picker").select("groq").run()
-    app.button(key="switch_mode").click().run()
+    app.button(key="nav_NewAnalysis").click().run()
     from ui import exports
     download = Mock(wraps=exports.download)
     monkeypatch.setattr(exports, "download", download)
@@ -437,3 +465,65 @@ def test_demo_temp_cleanup(monkeypatch):
     monkeypatch.setattr(workspace, "TemporaryDirectory", temporary)
     workspace.demo_documents()
     assert folders and all(not path.exists() for path in folders)
+
+
+def test_analysis_messages():
+    from ui.analysis import outcome
+    assert "failed" in outcome(dict(processed=0, failed=2))
+    assert "Partial success" in outcome(dict(processed=1, failed=1))
+    assert "Analysis complete" in outcome(dict(processed=2, failed=0, total_files=2))
+
+
+def test_scoring_retry_skips_both_ai_stages(monkeypatch):
+    from types import SimpleNamespace
+    from services import batch_processor
+    docs, responses = workspace.demo_documents()
+    doc = docs["upload-1.pdf"]
+    parse = Mock(return_value=workspace.Resume.model_validate_json(responses[doc[2]]))
+    real = workspace.match_job_resume
+    match = Mock(side_effect=lambda j, r: real(j, r, generate=workspace.mock_matching))
+    monkeypatch.setattr(workspace, "parse_job_description", lambda _: workspace.sample_job())
+    monkeypatch.setattr(workspace, "parse_resume", parse)
+    monkeypatch.setattr(workspace, "match_job_resume", match)
+    with monkeypatch.context() as patch:
+        patch.setattr(batch_processor, "generate_summary", Mock(side_effect=ValueError()))
+        state = SimpleNamespace(**workspace.evaluate({"upload-1.pdf": doc}, description="Job"), revision=0)
+    assert state.batch["failed_resumes"][0]["stage"] == "Scoring"
+    workspace.retry_failed(state)
+    assert state.batch["batch_summary"]["processed"] == 1
+    parse.assert_called_once()
+    match.assert_called_once()
+
+
+def test_interrupted_replacement_preserves_saved_shortlist(empty_app, monkeypatch):
+    from services import jobs
+    page = empty_app
+    docs, responses = workspace.demo_documents()
+    doc = docs["upload-1.pdf"]
+    parse = Mock(return_value=workspace.Resume.model_validate_json(responses[doc[2]]))
+    monkeypatch.setattr(workspace, "parse_resume", parse)
+    monkeypatch.setattr(workspace, "parse_job_description", lambda _: workspace.sample_job())
+    real = workspace.match_job_resume
+    match = Mock(side_effect=lambda j, r: real(j, r, generate=workspace.mock_matching))
+    monkeypatch.setattr(workspace, "match_job_resume", match)
+    page.button(key="nav_NewAnalysis").click().run()
+    page.text_area(key="jd").set_value("Job")
+    page.file_uploader(key="uploads").set_value([("example.pdf", doc[1], "application/pdf")])
+    page.checkbox[0].check().run()
+    button(page, "Analyze Resumes").click().run()
+    page.button(key="save_0").click().run()
+    original = page.session_state["job_id"]
+    button(page, "View Job Description").click().run()
+    button(page, "Edit Job Description").click().run()
+    page.text_area(key="jd").set_value("Updated job").run()
+    for box in page.checkbox:
+        box.check()
+    page.run()
+    match.side_effect = llm_service.ProviderError("Temporary failure")
+    button(page, "Reanalyze Resumes").click().run()
+    page.run()
+    assert page.session_state["job_id"] != original
+    assert jobs.load(original)["shortlist"] == {0}
+    assert page.session_state["batch"]["batch_summary"]["failed"] == 1
+    assert match.call_count == 2
+    parse.assert_called_once()

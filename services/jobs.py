@@ -54,12 +54,16 @@ def _validate(title, description):
         raise JobError("Job description is too long.")
 
 
-def list_jobs():
+def list_jobs(*, with_scores=False):
+    extra = "" if not with_scores else """,
+        (SELECT json_group_array(json_extract(value, '$.score'))
+         FROM json_each(jobs.analysis, '$.batch.batch_results')) AS scores"""
+
     with _database() as (db, owner):
-        return db.execute("""
+        return db.execute(f"""
             SELECT id, title, description, version, analysis IS NOT NULL AS analyzed,
                    coalesce(json_array_length(analysis, '$.batch.batch_results'), 0) AS candidates,
-                   json_array_length(shortlist) AS shortlisted
+                   json_array_length(shortlist) AS shortlisted{extra}
             FROM jobs WHERE owner = ? ORDER BY id DESC
         """, (owner,)).fetchall()
 

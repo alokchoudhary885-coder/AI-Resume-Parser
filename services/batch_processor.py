@@ -15,21 +15,23 @@ OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs"
 
 
 def process_resumes(job: JobDescription, resume_files: Iterable[str | Path], *,
-                    parse_file=None, match=None, progress=None, completed=None) -> dict:
+                    parse_file=None, match=None, progress=None, completed=None, matches=None) -> dict:
     """Authorized entry point for live file batches."""
     access.require_hr()
     files = list(resume_files)
     if not access.is_local():
         access.check_batch(len(files))
-    return _process(job, files, parse_file=parse_file, match=match, progress=progress, completed=completed)
+    return _process(job, files, parse_file=parse_file, match=match, progress=progress,
+                    completed=completed, matches=matches)
 
 
-def _process(job, resume_files, *, parse_file=None, match=None, progress=None, completed=None):
+def _process(job, resume_files, *, parse_file=None, match=None, progress=None, completed=None, matches=None):
     """Shared sequential processing for live and fixed demo data."""
     if not isinstance(job, JobDescription):
         raise TypeError("Provide a validated JobDescription.")
 
     seen = set()
+    matches = {} if matches is None else matches
     results, evidence, skipped, review, failed = [], [], [], [], []
     for index, path in enumerate(resume_files, 1):
         name = Path(path).name
@@ -53,7 +55,9 @@ def _process(job, resume_files, *, parse_file=None, match=None, progress=None, c
             stage = "Semantic matching"
             if progress:
                 progress(index, stage)
-            matching = (match or match_job_resume)(job, resume)
+            if path not in matches:
+                matches[path] = (match or match_job_resume)(job, resume)
+            matching = matches[path]
             stage = "Scoring"
             if progress:
                 progress(index, "Calculating coverage")
@@ -73,6 +77,10 @@ def _process(job, resume_files, *, parse_file=None, match=None, progress=None, c
             continue
         failed.append({"file": name, "status": "Failed", "stage": stage, "reason": reason})
 
+    return build_batch(results, evidence, skipped, review, failed)
+
+
+def build_batch(results, evidence, skipped, review, failed):
     duplicates = sum(item["reason"] == "Duplicate resume" for item in skipped)
     return {
         "batch_results": results,

@@ -29,6 +29,8 @@ def isolated_environment(monkeypatch, tmp_path, operator):
         st.session_state.clear()
         st.session_state["_owner"] = "test-hr"
     monkeypatch.setattr(service, "_deadlines", {})
+    monkeypatch.setattr(service, "_next_start", {})
+    monkeypatch.setenv("GROQ_REQUEST_INTERVAL_SECONDS", "0")
     for name in ("GROQ_API_KEY", "GROQ_MODEL", "GEMINI_API_KEY", "GEMINI_MODEL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "offline")

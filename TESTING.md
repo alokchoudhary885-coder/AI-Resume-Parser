@@ -1,4 +1,14 @@
-# HireLens Part 12 verification
+# HireLens verification
+
+## Groq recovery checks, December 30, 2026
+
+Run the full offline command below or focus on recovery with `.\.venv\Scripts\python.exe -m pytest -q tests/test_groq.py tests/test_frontend.py`. Tests use a fake clock, synthetic documents, temporary SQLite databases and mocked providers. No live quota is needed.
+
+- The matching request returns HTTP 429 with Retry-After 38. The clock records 38 through 0, one job parse, one resume parse and two identical matching requests exactly 38 seconds apart.
+- Tests cover the 60-second boundary, longer waits, HTTP dates, explicit quota exhaustion, timeouts, 500/502/503/504, pacing and the shared schema retry budget.
+- Streamlit AppTest checks disabled and re-enabled retry controls across reruns. Separate tests verify scoring recovery without AI calls and stable shortlists. Browser timer scheduling and live provider limits require separate verification.
+
+## Historical Part 12 baseline
 
 Windows, project virtual environment, December 28, 2026. The baseline passed 215 tests. The final offline suite passed 221 tests with zero failures. `pip check` found no broken dependencies.
 
@@ -14,7 +24,7 @@ Windows, project virtual environment, December 28, 2026. The baseline passed 215
 - Scoring tests covered partial and unclear evidence, missing skills, overlapping periods, alternative degrees, normalized weights, rating thresholds and compact JSON. Uncertainty remains in the detailed evidence.
 - Tests checked session separation, demo folder cleanup, credential masking and fictional markers in captured logs. Live-mode uploads are validated in memory. Git checks found no tracked credentials, resumes or generated reports. Keep private exports outside the repository.
 
-## Live Groq check after key replacement confirmation
+## Historical live Groq check before automatic cooldown recovery
 
 One fictional job, one PDF and one DOCX were submitted to `openai/gpt-oss-120b` after the offline suite passed. The HTTP client recorded five generation requests in order.
 

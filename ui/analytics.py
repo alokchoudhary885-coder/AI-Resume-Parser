@@ -67,6 +67,9 @@ def overview():
 
 def render():
     rows = S.batch["batch_results"]
+    if not S.batch["batch_summary"]["total_files"]:
+        st.info("Analyze resumes to see job coverage and experience trends.")
+        return
     if rows:
         overview()
         a, b = st.columns(2)

@@ -11,15 +11,16 @@ From the project root in PowerShell, with the project virtual environment create
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Open [HireLens locally](http://localhost:8501) and select **Explore Demo**. The dashboard opens with an offline analysis of five fictional resumes, a duplicate and a screenshot. No API key is needed. ReportLab creates the samples. Inter is bundled under the SIL Open Font License.
+Open [HireLens locally](http://localhost:8501) and sign in with an approved Google account. The dashboard shows your saved jobs or a first-job action. No sample candidates are loaded. Inter is bundled under the SIL Open Font License.
 
+- The home dashboard shows hiring stages and job status until results exist. Coverage and rating charts then summarize the latest saved batch per job for the signed-in account. Each application counts once per job. Opening a reviewed role narrows the graphs to its current batch.
 - **Dashboard** shows actual file counts, coverage, candidate profiles, exceptions and report downloads.
 - **Manage Jobs** lets approved HR users create jobs and reopen saved results.
-- **New Analysis** reruns the fixed demo. For your own documents, switch to Live, paste a job or upload TXT, PDF or DOCX, and add PDF or DOCX resumes. Review local validation, confirm permission and select **Analyze Resumes**. Live analysis requires the selected provider key and may consume quota. The key indicator checks configuration only.
+- **New Analysis** lets you paste a job or upload TXT, PDF or DOCX, and add PDF or DOCX resumes. Review local validation, confirm permission and select **Analyze Resumes**. Live analysis requires the selected provider key and may consume quota. The key indicator checks configuration only.
 - **Candidates** supports search, filters, sorting, pagination, per-requirement evidence, contact links, JSON downloads, inline PDF viewing and DOCX text previews. Both formats support original file downloads.
 - **Shortlisted** holds only your manual selections and exports their compact summaries.
 - **Analytics** shows six interactive Plotly charts for the current batch. Job skill counts refer to matched job requirements.
-- **Settings** controls theme, mode and session clearing. Switching modes clears the workspace. Starting another analysis replaces results and shortlist.
+- **Settings** controls the provider and session clearing. Use the sun or moon in the header to change theme. Starting another analysis replaces results and shortlist.
 
 The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Live results are saved locally. Keep the database and downloads private.
 
@@ -34,16 +35,16 @@ if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe -m streamlit run app.py }
 
 Select the JSON in the Windows picker. If no HR allowlist exists, enter your approved Google email in the local dialog. The script writes the client settings and a fresh random cookie secret to the ignored `.streamlit/secrets.toml` with Windows access restricted to your account. Rerunning rotates the cookie secret and invalidates existing sessions. Other settings are retained. Never share or commit the JSON, secrets file or `.env`.
 
-Open [localhost](http://localhost:8501) using that hostname throughout login. Select **Sign in with Google**, then **Switch to live**. Only verified Google emails in the comma-separated `HR_EMAILS` setting are authorized. To change access, edit the top-level setting above `[auth]` and restart. Streamlit secrets take precedence over shell variables and `.env`. Guests can still use **Explore Demo** without uploads, private downloads or AI requests.
+Open [localhost](http://localhost:8501) using that hostname throughout login. Select **Sign in with Google**. Only verified Google emails in the comma-separated `HR_EMAILS` setting are authorized. To change access, edit the top-level setting above `[auth]` and restart. Streamlit secrets take precedence over shell variables and `.env`. Signed-out users cannot access the workspace.
 
 ## Part 13 - Manage Jobs and SQLite
 
 1. Sign in with an approved Google account. Open **Manage Jobs > Create a job**, enter a title and description, then select **Save job**. This opens the existing live upload screen.
-2. Upload resumes, confirm permission and run **Analyze Resumes**. The active job appears in the sidebar. Starting a live analysis without a selected job automatically creates one using the parsed role.
+2. Upload resumes, confirm permission and run **Analyze Resumes**. The active job appears in the page header. Starting a live analysis without a selected job automatically creates one using the parsed role.
 3. Return to **Manage Jobs** to see candidate and shortlist counts. Choose **Upload resumes** for an empty job or **View results** for a saved analysis. Use **New Analysis** to replace that job's batch after confirmation. Shortlist changes save immediately.
 4. Under **Job details and editing**, renaming keeps existing results. Changing an analyzed description requires confirmation to clear that job's results and shortlist. Alternatively, edit from the dashboard and confirm reanalysis. Deleting a job requires separate confirmation.
 
-SQLite is included with Python. HireLens creates `private/hirelens.sqlite3` automatically. After a refresh, restart or logout, sign in with the same account and reopen the job on this machine. Session clearing leaves saved jobs intact. Explore Demo uses fictional data and never saves to SQLite.
+SQLite is included with Python. HireLens creates `private/hirelens.sqlite3` automatically. After a refresh, restart or logout, sign in with the same account and reopen the job on this machine. Session clearing leaves saved jobs intact.
 
 The app scopes jobs to the verified Google subject. The database contains job descriptions, candidate contact details, matching evidence, scores, search fields, filenames and shortlists. It is unencrypted. Restrict filesystem access to trusted operators and protect any backups. The private directory, SQLite files and credentials are ignored by Git.
 
@@ -63,7 +64,7 @@ Keep private reports outside the repository. The ignore rules cover the dashboar
 - **Review** keeps every successfully processed candidate available. Sort by coverage, name or experience. Unknown years stay visible by default and sort last. A narrowed year range includes only documented values. Sorting or filtering never changes the shortlist.
 - **Shortlisted** shows your manual selection count. Use the bookmark or profile button to add or remove someone. Selections survive reruns in the same session. Clearing or replacing a live analysis requires confirmation.
 - **Contact & background** shows the address and contact details. Call and Email open the configured device handlers only on click. Copy buttons require clipboard permission. Missing or invalid contact actions are disabled. Review original PDFs inline where supported. DOCX offers extracted text and an original file download. Open only trusted files.
-- **Dashboard > View Job Description** shows the analyzed text and parsed requirements. Edit Job Description in Live mode to reuse the original batch or upload replacements. A changed draft blocks reports, retry, analytics and candidate review. Discard edits to restore the original job or confirm replacement, give permission and click Reanalyze Resumes. The fixed demo can be copied to Live mode for editing.
+- **Dashboard > View Job Description** shows the analyzed text and parsed requirements. Edit Job Description to reuse the original batch or upload replacements. A changed draft blocks reports, retry, analytics and candidate review. Discard edits to restore the original job or confirm replacement, give permission and click Reanalyze Resumes.
 - **Export reports** offers complete compact results JSON, CSV, skipped files JSON and full batch reports. The shortlist has separate JSON and CSV downloads. Individual JSON stays in the profile. CSV protects formula-like text with a leading apostrophe. Reports may contain personal information. Store them privately.
 
 Search, sorting, review, shortlisting and downloads run locally without AI requests. Search metadata and original documents remain separate from the compact results. Run the Streamlit interaction tests with `python -m pytest tests/test_frontend.py` using the project environment. They use fictional data and block both provider clients.
@@ -83,11 +84,19 @@ The CLI uses the same defaults independently of the dashboard. Python callers ca
 
 ### Groq structured output errors
 
-HireLens uses [Groq strict structured outputs](https://console.groq.com/docs/structured-outputs) with all fields required and extra properties forbidden, including in nested objects. A structured Groq HTTP 400 with code `json_validate_failed` triggers one additional attempt for that stage only. It keeps the same input, model and schema, adds formatting instructions and never sends the rejected output back. This extra request counts toward usage limits. Other HTTP errors, local Pydantic failures and unsupported evidence do not trigger automatic retries. Failed candidates receive no score.
+HireLens uses [Groq strict structured outputs](https://console.groq.com/docs/structured-outputs) with all fields required and extra properties forbidden, including in nested objects. A structured Groq HTTP 400 with code `json_validate_failed` triggers one additional attempt for that stage only. It keeps the same input, model and schema, adds formatting instructions and never sends the rejected output back. This extra request counts toward usage limits. Local Pydantic failures and unsupported evidence do not trigger automatic retries. Failed candidates receive no score.
 
-**New Analysis** shows job parsing errors. **Dashboard > Failed files** identifies resume parsing, semantic matching or scoring for new failures. Previously saved failures have no stage information. If matching fails, retry in the same upload session to reuse the parsed resume and job. HTTP 429 starts a cooldown without an automatic retry.
+**New Analysis** shows job parsing errors. **Dashboard > Failed files** identifies resume parsing, semantic matching or scoring for new failures. Previously saved failures have no stage information. If matching fails, retry in the same upload session to reuse the parsed resume and job.
 
-For rate limits and service outages, wait for the displayed delay. The app honors Retry-After and pauses calls to that provider across this process. Without a supplied delay it waits 60 seconds for HTTP 429 or 10 seconds for HTTP 503. Select **Dashboard > Retry Failed Files** to reuse the validated job and any successful resume extractions. Recovered results are appended so shortlist positions remain stable. If job parsing itself fails, retry from New Analysis.
+### Groq cooldowns and batch pacing
+
+Groq GPT-OSS-120B remains the primary model. Each generation has **at most two attempts**, including any schema correction. HTTP 429, 408, 500, 502, 503, 504 and network timeouts qualify for one automatic retry when the delay is at most 60 seconds. Every attempt passes authorization and usage checks. An explicit quota or billing exhaustion response requires manual review. No failure changes providers or generates a substitute score.
+
+The app honors Retry-After seconds and HTTP dates, rounding up. Without a valid header it waits 60 seconds for 429, 10 for 503 and 3 for other transient Groq errors. During automatic recovery the active screen counts down. Longer waits and repeated failures leave **Dashboard > Retry Failed Files** disabled until the countdown expires. For a failed job parse use **New Analysis**. Leaving the screen can interrupt automatic recovery. Resume in the same session to keep stage checkpoints.
+
+Set the optional environment variable `GROQ_REQUEST_INTERVAL_SECONDS` before starting Streamlit to space Groq request starts (default 3 seconds, accepts 0 to 3600, including fractions). For example, use `$env:GROQ_REQUEST_INTERVAL_SECONDS = "6"` in PowerShell for about ten starts per minute. Zero disables extra pacing. The app serializes requests per provider within one process. Separate workers and other clients sharing the key can still consume quota. Adjust pacing for your account and token usage. Session request and analysis limits still apply.
+
+Matching sends compact JSON and requests concise explanations while keeping all evidence checks. Manual retry reuses completed parsing and matching stages and appends recovered results without moving shortlisted candidates. If a replacement batch has unfinished files, the previous saved results and shortlist remain in Manage Jobs while recovery continues in a separate job.
 
 Run the offline suite and optional live check separately. The live command sends a fictional job and resume to Groq and uses three generation requests when each stage succeeds on the first attempt.
 

@@ -338,7 +338,7 @@ def match_job_resume(job: JobDescription, resume: Resume, *, generate=None) -> M
             "resume": safe_resume,
             "experience_requirement": _experience_requirement(job.minimum_experience),
         },
-        ensure_ascii=False,
+        ensure_ascii=False, separators=(",", ":"),
     )
     raw = (generate or generate_response)(
         prompt,

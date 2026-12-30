@@ -143,28 +143,6 @@ def profile(i):
             if items:
                 chips(group.replace("_", " ").title(), items, color)
     with st.container(border=True):
-        st.subheader("Requirement evidence")
-        experience = match["experience"]
-        st.caption("Verify partial matches, unclear evidence and experience gaps before deciding.")
-        st.html(f'<b>Experience &middot; {safe(experience["comparison"]["match_status"])}</b><p>{safe(experience["comparison"]["explanation"])}</p>')
-        for role in experience["relevant_roles"]:
-            st.html(f'<small>{safe(role["role"])}</small>{safe(role["supporting_evidence"])}')
-        for gap in experience["gaps_or_uncertainties"]:
-            st.html(f"<small>{safe(gap)}</small>")
-        for section in sections + ["relevant_project_evidence", "relevant_certification_evidence"]:
-            data = match[section]
-            entries = [x for group in data.values() for x in group] if isinstance(data, dict) else data
-            label = section.replace("relevant_", "").replace("_", " ").title()
-            with st.expander(f"{label} · {len(entries)}"):
-                if not entries:
-                    st.caption("No items documented for this section.")
-                for entry in entries:
-                    st.html(f'<strong>{safe(entry["requirement"])}</strong> · {safe(entry["match_status"])}'
-                            f'<small>{safe(entry["supporting_evidence"] or entry["explanation"])}</small>')
-    with st.expander("Raw JSON"):
-        st.json(row)
-        st.json(match, expanded=False)
-    with st.container(border=True):
         st.subheader("Contact & background")
         fields = [("Name", name), ("Phone", safe(person["phone"])), ("Email", safe(person["email"])),
                   ("Address", safe(person["address"])), ("Experience", years),
@@ -192,6 +170,25 @@ def profile(i):
         if S.originals and filename.lower().endswith(".docx"):
             with st.expander("View resume text"):
                 st.text(text)
+    with st.container(border=True):
+        st.subheader("Requirement evidence")
+        experience = match["experience"]
+        st.caption("Verify partial matches, unclear evidence and experience gaps before deciding.")
+        st.html(f'<b>Experience &middot; {safe(experience["comparison"]["match_status"])}</b><p>{safe(experience["comparison"]["explanation"])}</p>')
+        for role in experience["relevant_roles"]:
+            st.html(f'<small>{safe(role["role"])}</small>{safe(role["supporting_evidence"])}')
+        for gap in experience["gaps_or_uncertainties"]:
+            st.html(f"<small>{safe(gap)}</small>")
+        for section in sections + ["relevant_project_evidence", "relevant_certification_evidence"]:
+            data = match[section]
+            entries = [x for group in data.values() for x in group] if isinstance(data, dict) else data
+            label = section.replace("relevant_", "").replace("_", " ").title()
+            with st.expander(f"{label} · {len(entries)}"):
+                if not entries:
+                    st.caption("No items documented for this section.")
+                for entry in entries:
+                    st.html(f'<strong>{safe(entry["requirement"])}</strong> · {safe(entry["match_status"])}'
+                            f'<small>{safe(entry["supporting_evidence"] or entry["explanation"])}</small>')
 
 
 def render():
@@ -214,14 +211,15 @@ def render():
         years = b.selectbox("Experience", ["Any", "Fresher", "Experienced", "Under 2 years",
                                            "2+ years", "Unknown"], key="years")
         rating = c.selectbox("Rating", ["All", *COLORS], key="rating_filter")
-        a, b, c = st.columns(3)
-        skills = a.multiselect("Skills (all selected)", options("skills"), key="skills_filter")
-        education = b.multiselect("Education", options("education"), key="education_filter")
-        saved = c.selectbox("Shortlist", ["All", "Shortlisted", "Not shortlisted"], key="shortlist_filter")
-        a, b = st.columns(2)
-        experience = a.slider("Experience range (years)", 0.0, maximum, (0.0, maximum),
-                              step=0.1, key="experience_range")
-        coverage = b.slider("Requirement coverage (%)", 0, 100, (0, 100), key="coverage_range")
+        with st.expander("More filters"):
+            a, b, c = st.columns(3)
+            skills = a.multiselect("Skills (all selected)", options("skills"), key="skills_filter")
+            education = b.multiselect("Education", options("education"), key="education_filter")
+            saved = c.selectbox("Shortlist", ["All", "Shortlisted", "Not shortlisted"], key="shortlist_filter")
+            a, b = st.columns(2)
+            experience = a.slider("Experience range (years)", 0.0, maximum, (0.0, maximum),
+                                  step=0.1, key="experience_range")
+            coverage = b.slider("Requirement coverage (%)", 0, 100, (0, 100), key="coverage_range")
         a, b = st.columns([2, 1], vertical_alignment="bottom")
         order = a.selectbox("Sort by", ["Input order", "Name", "Name ↓", "Coverage ↓",
                             "Coverage ↑", "Experience ↓", "Experience ↑"], key="sort")

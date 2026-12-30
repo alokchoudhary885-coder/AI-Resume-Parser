@@ -5,10 +5,10 @@ import streamlit as st
 from services import access, jobs
 from services.llm_service import default_provider
 from ui import analysis, analytics, candidates, components, dashboard, jobs as job_page
-from ui.workspace import demo_documents, evaluate
 
-st.set_page_config(page_title="HireLens AI · Intelligent Resume Analysis", layout="wide",
-                   page_icon=components.ASSETS / "logo.svg", initial_sidebar_state="expanded")
+
+st.set_page_config(page_title="HireLens · Recruitment", layout="wide",
+                   page_icon=components.ASSETS / "logo.svg", initial_sidebar_state="auto")
 
 components.gate()
 state = st.session_state
@@ -16,13 +16,10 @@ if "provider" not in state:
     state.provider = default_provider() if access.identity() else "groq"
 state.setdefault("page", "Dashboard")
 state.setdefault("light", False)
-state.setdefault("live", False)
+state.live = True
 state.setdefault("revision", 0)
 if "batch" not in state:
-    with st.spinner("Preparing fictional workspace…"):
-        state.sample = demo_documents()
-        docs, responses = state.sample
-        state.update(evaluate(docs, responses=responses))
+    state.update(batch=components.process_resumes_empty(), role="", originals=[], shortlist=set())
 
 # Keep filter values while a profile or another page hides the widgets.
 for key in candidates.FILTERS:

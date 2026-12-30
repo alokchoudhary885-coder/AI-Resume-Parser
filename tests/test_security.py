@@ -77,18 +77,10 @@ def test_login_screen_and_guest(config, monkeypatch):
     monkeypatch.setattr(llm, "get_client", blocked)
     page = app()
     assert button(page, "Sign in with Google").disabled
-    button(page, "Explore Demo").click().run()
-    assert page.session_state["batch"]["batch_summary"]["processed"] == 5
-    page.button(key="nav_Settings").click().run()
-    assert not page.selectbox
-    assert not any(b.label in ("Test Connection", "Switch to live") for b in page.button)
-    page.button(key="nav_NewAnalysis").click().run()
-    assert not page.file_uploader and page.text_area[0].disabled
-    button(page, "Analyze Resumes").click().run()
-    page.button(key="view_0").click().run()
-    assert not page.get("link_button")
-    page.button(key="logout").click().run()
-    assert "batch" not in page.session_state and not page.exception
+    assert not any(b.label == "Explore Demo" for b in page.button)
+    page.session_state["_guest"] = True
+    page.run()
+    assert "batch" not in page.session_state and not page.file_uploader
     blocked.assert_not_called()
 
 
@@ -105,7 +97,7 @@ def test_unapproved_user_cannot_enter_live(hr):
     st.user["email"] = "visitor@example.invalid"
     page = app()
     assert page.warning and "batch" not in page.session_state
-    button(page, "Explore Demo").click().run()
+    page.session_state["_guest"] = True
     page.session_state["live"] = True
     page.run()
     assert "batch" not in page.session_state and not page.file_uploader
@@ -114,7 +106,7 @@ def test_unapproved_user_cannot_enter_live(hr):
 def test_hr_clear_logout_and_quota(hr, monkeypatch):
     page = app()
     page.button(key="nav_Settings").click().run()
-    page.button(key="switch_mode").click().run()
+    page.button(key="nav_NewAnalysis").click().run()
     assert len(page.file_uploader) == 2
     page.session_state["_usage"] = {"analyses": 3, "requests": []}
     page.session_state["originals"] = [("a.pdf", b"sample", "example")]
@@ -134,7 +126,7 @@ def test_hr_clear_logout_and_quota(hr, monkeypatch):
 
 def test_revocation_clears_workspace(hr):
     page = app()
-    page.button(key="save_0").click().run()
+    page.session_state["shortlist"] = {0}
     hr["HR_EMAILS"] = ""
     page.run()
     assert page.warning and "shortlist" not in page.session_state

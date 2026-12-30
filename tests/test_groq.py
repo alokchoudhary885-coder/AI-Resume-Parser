@@ -16,6 +16,10 @@ from services import llm_service as service
 
 @pytest.fixture
 def client(monkeypatch):
+    clock = SimpleNamespace(now=100, time=lambda: 100)
+    clock.monotonic = lambda: clock.now
+    clock.sleep = lambda delay: setattr(clock, "now", clock.now + delay)
+    monkeypatch.setattr(service, "time", clock)
     monkeypatch.setenv("GROQ_API_KEY", "offline")
     factory = Mock()
     monkeypatch.setattr(service.groq, "Groq", factory)
@@ -59,7 +63,7 @@ def test_safe_failure_and_delay(client, code, message):
     assert "private-marker" not in str(caught.value)
     with pytest.raises(service.ProviderError, match="paused"):
         parse_job_description("Engineer")
-    create.assert_called_once()
+    assert create.call_count == (2 if code in (429, 503) else 1)
 
 
 def test_timeout(client):
@@ -171,7 +175,7 @@ def test_exhausted_retry_records_stage_and_no_score(client, stage, caplog):
 
 
 @pytest.mark.parametrize("status, code", [(400, "invalid_request_error"), (429, "json_validate_failed")])
-def test_only_exact_groq_error_is_retried(client, status, code):
+def test_unrelated_errors_never_trigger_schema_correction(client, status, code):
     create = client.chat.completions.create
     create.side_effect = rejection(status, code)
     with pytest.raises(service.ProviderError, match=f"HTTP {status}"):
@@ -179,7 +183,8 @@ def test_only_exact_groq_error_is_retried(client, status, code):
     if status == 429:
         with pytest.raises(service.ProviderError, match="paused"):
             parse_job_description("Engineer")
-    create.assert_called_once()
+    assert create.call_count == (2 if status == 429 else 1)
+    assert create.call_args_list[0] == create.call_args_list[-1]
 
 
 def test_retry_still_requires_pydantic_and_obeys_cooldown(client):
@@ -213,3 +218,71 @@ def test_unstructured_request_is_not_retried(client):
     with pytest.raises(service.ProviderError, match="HTTP 400"):
         service.generate_response("system", "text")
     create.assert_called_once()
+
+
+def rate_error(delay, code="rate_limit_exceeded", status=429):
+    response = httpx.Response(status, request=httpx.Request("POST", "https://example.invalid"),
+                              headers={"Retry-After": str(delay)})
+    return groq.APIStatusError("private-marker", response=response, body={"error": {"code": code}})
+
+
+def test_matching_38_second_recovery(client):
+    docs, responses = workspace.demo_documents()
+    doc = docs["upload-1.pdf"]
+    create = client.chat.completions.create
+    times = []
+
+    def reply(**kwargs):
+        times.append(service.time.now)
+        text = kwargs["messages"][1]["content"]
+        if len(times) == 1:
+            return completion(demo.sample_job().model_dump_json())
+        if len(times) == 2:
+            return completion(responses[doc[2]])
+        if len(times) == 3:
+            raise rate_error(38)
+        return completion(demo.mock_matching("", text))
+
+    create.side_effect = reply
+    ticks = []
+    with service.show_countdown(ticks.append):
+        result = workspace.evaluate({"upload-1.pdf": doc}, description=demo.JOB_TEXT)
+    assert times == [100, 100, 100, 138]
+    assert ticks == list(range(38, -1, -1))
+    assert create.call_args_list[2] == create.call_args_list[3]
+    assert result["batch"]["batch_summary"]["processed"] == 1
+    assert result["pending"] is None
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_one_retry_only(client, status):
+    create = client.chat.completions.create
+    create.side_effect = rate_error(60, status=status)
+    with pytest.raises(service.ProviderError, match=f"HTTP {status}"):
+        service.generate_response("system", "text")
+    assert create.call_count == 2 and service.time.now == 160
+    assert service.remaining_seconds("groq") == 60
+
+
+@pytest.mark.parametrize("delay,code,message", [
+    (61, "rate_limit_exceeded", "61 seconds"),
+    (38, "insufficient_quota", "Quota exhausted"),
+    ("Thu, 01 Jan 1970 00:03:00 GMT", "rate_limit_exceeded", "80 seconds"),
+])
+def test_manual_only(client, delay, code, message):
+    create = client.chat.completions.create
+    create.side_effect = rate_error(delay, code)
+    with pytest.raises(service.ProviderError, match=message):
+        service.generate_response("system", "text")
+    create.assert_called_once()
+    assert service.time.now == 100
+
+
+def test_timeout_and_pacing(client, monkeypatch):
+    monkeypatch.setenv("GROQ_REQUEST_INTERVAL_SECONDS", "5")
+    create = client.chat.completions.create
+    create.side_effect = [TimeoutError(), completion("ok"), completion("next")]
+    assert service.generate_response("system", "text") == "ok"
+    assert service.time.now == 105
+    assert service.generate_response("system", "next") == "next"
+    assert service.time.now == 110

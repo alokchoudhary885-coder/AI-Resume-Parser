@@ -3,6 +3,7 @@
 import logging
 import math
 import time
+from threading import Lock
 from contextlib import contextmanager
 from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
@@ -23,10 +24,44 @@ MODELS = {"groq": "openai/gpt-oss-120b", "gemini": DEFAULT_MODEL}
 LABELS = {"groq": "Groq GPT-OSS-120B", "gemini": "Google Gemini"}
 _selected = ContextVar("provider", default=None)
 _deadlines = {}
+_locks = {provider: Lock() for provider in MODELS}
+_next_start = {}
+_countdown = ContextVar("countdown", default=None)
+
+
+def remaining_seconds(provider):
+    return max(0, math.ceil(_deadlines.get(provider, 0) - time.monotonic()))
+
+
+@contextmanager
+def show_countdown(callback):
+    token = _countdown.set(callback)
+    try:
+        yield
+    finally:
+        _countdown.reset(token)
+
+
+def _pace(provider):
+    try:
+        interval = float(access.setting("GROQ_REQUEST_INTERVAL_SECONDS", "3"))
+    except ValueError:
+        interval = 3
+    if not math.isfinite(interval) or not 0 <= interval <= 3600:
+        interval = 3
+    delay = _next_start.get(provider, 0) - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+    _next_start[provider] = time.monotonic() + interval
+
 
 
 class ProviderError(Exception):
     """Safe to display without exposing SDK errors or document text."""
+
+
+class _Transient(ProviderError):
+    """A failed generation eligible for a single short retry."""
 
 
 class _JsonValidationFailed(ProviderError):
@@ -122,7 +157,7 @@ def _retry_seconds(error, code):
     if value:
         try:
             return max(1, math.ceil(float(value)))
-        except (ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError):
             try:
                 return max(1, math.ceil(parsedate_to_datetime(value).timestamp() - time.time()))
             except (TypeError, ValueError, OverflowError):
@@ -138,12 +173,26 @@ def _api_error(provider, error):
         if isinstance(payload, dict) and payload.get("code") == "json_validate_failed":
             return _JsonValidationFailed(f"{LABELS[provider]} (HTTP 400) Generated JSON failed schema validation.")
     detail = str(error).lower()
+    exhausted = False
+    if provider == "groq" and code == 429:
+        body = getattr(error, "body", None)
+        payload = body.get("error", body) if isinstance(body, dict) else {}
+        if isinstance(payload, dict):
+            exhausted = any(payload.get(field) in (
+                "insufficient_quota", "quota_exceeded", "quota_exhausted",
+                "billing_hard_limit_reached", "insufficient_credits"
+            ) for field in ("code", "type"))
+            message_text = str(payload.get("message", detail)).lower()
+            exhausted |= any(term in message_text for term in (
+                "quota exhausted", "exceeded your current quota", "out of credits",
+                "insufficient quota", "insufficient credits", "exhausted your quota"))
     if code in (408, 504):
         message = "Request timed out."
     elif code == 503:
         message = "AI service unavailable."
     elif code == 429:
-        message = "AI rate limit or quota reached."
+        message = ("Quota exhausted. Check provider usage and billing before retrying."
+                   if exhausted else "AI rate limit reached.")
     elif code == 401 or "api key" in detail or "api_key_invalid" in detail:
         message = "Invalid or restricted API key."
     elif code == 403:
@@ -153,18 +202,30 @@ def _api_error(provider, error):
     else:
         message = "API request failed. Check the request or try again later."
     delay = _retry_seconds(error, code)
+    if provider == "groq" and not delay and code in (408, 500, 502, 504):
+        delay = 3
     if delay:
         _deadlines[provider] = max(_deadlines.get(provider, 0), time.monotonic() + delay)
         message += f" Retry after {delay} seconds."
-    return ProviderError(f"{LABELS[provider]} (HTTP {code}) {message}")
+    retry = provider == "groq" and code in (408, 429, 500, 502, 503, 504) and not exhausted and delay <= 60
+    error_type = _Transient if retry else ProviderError
+    return error_type(f"{LABELS[provider]} (HTTP {code}) {message}")
 
 
 @contextmanager
 def _request(provider):
     access.require_hr()
-    remaining = math.ceil(_deadlines.get(provider, 0) - time.monotonic())
+    with _locks[provider], _attempt(provider):
+        yield
+
+
+@contextmanager
+def _attempt(provider):
+    remaining = remaining_seconds(provider)
     if remaining > 0:
         raise ProviderError(f"{LABELS[provider]} paused. Retry after {remaining} seconds.")
+    if provider == "groq":
+        _pace(provider)
     try:
         access.charge()
     except access.LimitReached as error:
@@ -174,6 +235,9 @@ def _request(provider):
     except (errors.APIError, groq.APIStatusError) as error:
         raise _api_error(provider, error) from None
     except (groq.APITimeoutError, httpx2.TimeoutException, TimeoutError):
+        if provider == "groq":
+            _deadlines[provider] = time.monotonic() + 3
+            raise _Transient("Network error. Request timed out. Retry after 3 seconds.") from None
         raise ProviderError("Network error. Request timed out.") from None
     except (groq.APIConnectionError, httpx2.RequestError, OSError) as error:
         cause = error
@@ -267,19 +331,32 @@ def generate_response(system_prompt: str, user_prompt: str, *,
     provider = _selected.get() or default_provider()
     generate = _groq if provider == "groq" else _gemini
     model = model_name(provider)
-    try:
-        with _request(provider):
-            text = generate(system_prompt, user_prompt, model, response_json_schema, timeout_ms)
-    except _JsonValidationFailed:
-        if response_json_schema is None:
-            raise
-        # A second request has its own authorization, cooldown and usage checks.
-        corrected = _corrected_prompt(system_prompt, response_json_schema)
+    # Schema correction and transient recovery share one extra request.
+    for attempt in range(2):
         try:
             with _request(provider):
-                text = _groq(corrected, user_prompt, model, response_json_schema, timeout_ms)
+                text = generate(system_prompt, user_prompt, model, response_json_schema, timeout_ms)
+            break
         except _JsonValidationFailed as error:
-            raise ProviderError(f"{error} Automatic retry also failed.") from None
+            if response_json_schema is None:
+                raise
+            if attempt:
+                raise ProviderError(f"{error} Automatic retry also failed.") from None
+            system_prompt = _corrected_prompt(system_prompt, response_json_schema)
+        except _Transient:
+            seconds = remaining_seconds(provider)
+            if attempt or seconds > 60:
+                raise
+            callback = _countdown.get()
+            for _ in range(seconds):
+                left = remaining_seconds(provider)
+                if not left or left > seconds:
+                    break
+                if callback:
+                    callback(left)
+                time.sleep(1)
+            if callback:
+                callback(0)
     if text is not None and not isinstance(text, str):
         raise ProviderError("Provider returned an invalid text response.")
     if not text or not text.strip():

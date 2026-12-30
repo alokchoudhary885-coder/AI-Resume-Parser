@@ -2,17 +2,18 @@
 import streamlit as st
 
 from services import access, jobs
-from ui.components import S, clear, safe
+from ui import insights
+from ui.components import S, clear, goto, safe
 
 
 def reset_workspace():
-    clear(True)
+    clear()
     S.page = "Manage Jobs"
 
 
 def open_job(job_id):
     data = jobs.load(job_id)
-    clear(True)
+    clear()
     S.update(data)
     if S.get("job"):
         S.page = "Dashboard"
@@ -25,7 +26,7 @@ def job_card(row):
     active = S.get("job_id") == job_id
     with st.container(border=True):
         with st.container(horizontal=True, vertical_alignment="center"):
-            label = "Active job" if active else f"Job #{job_id}"
+            label = "Active job" if active else ("Reviewed" if row["analyzed"] else "Awaiting resumes")
             st.html(f'<div class="eyebrow">{label}</div><h3>{safe(row["title"])}</h3>')
             if st.button("View results" if row["analyzed"] else "Upload resumes",
                          key=f"open_{job_id}", icon=":material/arrow_forward:"):
@@ -69,17 +70,40 @@ def job_card(row):
 
 def render():
     access.require_hr()
-    st.caption("Opening a job starts a live workspace and releases current uploads. Saved results stay on this device.")
-    with st.expander("Create a job", expanded=False):
+    rows = jobs.list_jobs()
+    with st.expander("Create a job", expanded=not rows):
         with st.form("new_job"):
-            title = st.text_input("Job title", key="new_title")
-            description = st.text_area("Job description", height=160, key="new_description",
+            title = st.text_input("Job title", placeholder="e.g. Python Developer", key="new_title")
+            description = st.text_area("Job description", height=210, placeholder="Describe the role, skills and responsibilities…", key="new_description",
                                        max_chars=access.limit("MAX_JD_CHARS"))
             if st.form_submit_button("Save job", type="primary"):
                 job_id = jobs.create(title, description)
                 open_job(job_id)
-    rows = jobs.list_jobs()
+    if rows:
+        st.subheader("Saved jobs")
+        if len(rows) > 3:
+            query = st.text_input("Search jobs", placeholder="Search by job title", type="search",
+                                  label_visibility="collapsed", live=True).strip().casefold()
+            rows = [row for row in rows if query in row["title"].casefold()]
+            if not rows:
+                st.info("No jobs match this search.")
+        for row in rows:
+            job_card(row)
+
+
+def overview():
+    rows = jobs.list_jobs(with_scores=True)
+    insights.summary(rows)
     if not rows:
-        st.info("Create your first job to start reviewing resumes.")
-    for row in rows:
-        job_card(row)
+        st.button("Create a job", type="primary", icon=":material/add:", on_click=goto, args=("Manage Jobs",))
+        return
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.html("<h3>Latest jobs</h3>")
+        st.button("All jobs", type="tertiary", on_click=goto, args=("Manage Jobs",), icon=":material/arrow_forward:", icon_position="right")
+    for row in rows[:4]:
+        with st.container(horizontal=True, vertical_alignment="center", key=f"recent_{row['id']}"):
+            st.html(f'<div class="identity"><span class="avatar">{safe(row["title"][:1].upper())}</span>'
+                    f'<div><strong>{safe(row["title"])}</strong><small>{row["candidates"]} candidates'
+                    f' · {row["shortlisted"]} shortlisted</small></div></div>')
+            if st.button("Review" if row["analyzed"] else "Upload resumes", key=f"resume_{row['id']}"):
+                open_job(row["id"])
