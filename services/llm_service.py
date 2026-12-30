@@ -1,5 +1,6 @@
 """Synchronous provider adapters. Only explicit requests contact the selected API."""
 
+import logging
 import math
 import time
 from contextlib import contextmanager
@@ -14,6 +15,9 @@ from google.genai import errors, types
 
 from services import access
 
+# The SDK can include full request options in debug records.
+logging.getLogger("groq._base_client").setLevel(logging.WARNING)
+
 DEFAULT_MODEL = "gemini-3.5-flash"
 MODELS = {"groq": "openai/gpt-oss-120b", "gemini": DEFAULT_MODEL}
 LABELS = {"groq": "Groq GPT-OSS-120B", "gemini": "Google Gemini"}
@@ -23,6 +27,10 @@ _deadlines = {}
 
 class ProviderError(Exception):
     """Safe to display without exposing SDK errors or document text."""
+
+
+class _JsonValidationFailed(ProviderError):
+    """Groq rejected its generated output against the response schema."""
 
 
 GeminiError = ProviderError  # Compatibility for existing callers.
@@ -124,6 +132,11 @@ def _retry_seconds(error, code):
 
 def _api_error(provider, error):
     code = getattr(error, "status_code", None) or getattr(error, "code", None)
+    if provider == "groq" and code == 400:
+        body = getattr(error, "body", None)
+        payload = body.get("error", body) if isinstance(body, dict) else None
+        if isinstance(payload, dict) and payload.get("code") == "json_validate_failed":
+            return _JsonValidationFailed(f"{LABELS[provider]} (HTTP 400) Generated JSON failed schema validation.")
     detail = str(error).lower()
     if code in (408, 504):
         message = "Request timed out."
@@ -137,8 +150,6 @@ def _api_error(provider, error):
         message = "Provider access denied. Check model permissions."
     elif code == 404 or (code == 400 and "model" in detail):
         message = "Unsupported or unavailable model. Check model configuration."
-    elif "json_validate_failed" in detail:
-        message = "Invalid JSON response."
     else:
         message = "API request failed. Check the request or try again later."
     delay = _retry_seconds(error, code)
@@ -221,6 +232,33 @@ def _groq(system_prompt, user_prompt, model, schema, timeout_ms):
     return response.choices[0].message.content
 
 
+def _corrected_prompt(prompt, schema):
+    """Only use trusted schema information, never the rejected response."""
+    fields = schema.get("properties", {})
+    correction = (
+        "Regenerate one valid JSON object from the original data. Include every required "
+        "key at every level, with no additional keys, Markdown or commentary. Escape "
+        "quotes, backslashes and newlines in strings. Use exact enum spellings, JSON "
+        "numbers instead of quoted numbers, [] for absent lists and null only where "
+        "the schema permits it. Never invent facts or evidence."
+    )
+    if "human_review_required" in fields:
+        correction += (
+            " Each requirement group is an object with matched, partial_matches, missing "
+            "and unclear arrays. Include all four arrays. Use true for human_review_required. "
+            "Omit documented_relevant_experience_years and scores."
+        )
+    elif "experiences" in fields:
+        correction += (
+            " Each experience, education entry and project must be an object. Use integer "
+            "months for duration and a four-digit integer for graduation_year, or null "
+            "when unknown. Use Unknown for unspecified experience_status."
+        )
+    elif "minimum_experience" in fields:
+        correction += " Use an integer or null for minimum_experience and string arrays for lists."
+    return prompt + "\n\n" + correction
+
+
 def generate_response(system_prompt: str, user_prompt: str, *,
                       response_json_schema: dict | None = None,
                       timeout_ms: int | None = None) -> str:
@@ -228,9 +266,20 @@ def generate_response(system_prompt: str, user_prompt: str, *,
     access.require_hr()
     provider = _selected.get() or default_provider()
     generate = _groq if provider == "groq" else _gemini
-    with _request(provider):
-        text = generate(system_prompt, user_prompt, model_name(provider),
-                        response_json_schema, timeout_ms)
+    model = model_name(provider)
+    try:
+        with _request(provider):
+            text = generate(system_prompt, user_prompt, model, response_json_schema, timeout_ms)
+    except _JsonValidationFailed:
+        if response_json_schema is None:
+            raise
+        # A second request has its own authorization, cooldown and usage checks.
+        corrected = _corrected_prompt(system_prompt, response_json_schema)
+        try:
+            with _request(provider):
+                text = _groq(corrected, user_prompt, model, response_json_schema, timeout_ms)
+        except _JsonValidationFailed as error:
+            raise ProviderError(f"{error} Automatic retry also failed.") from None
     if text is not None and not isinstance(text, str):
         raise ProviderError("Provider returned an invalid text response.")
     if not text or not text.strip():

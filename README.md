@@ -81,9 +81,15 @@ Groq is the default when configured. With only a Gemini key, new sessions start 
 
 The CLI uses the same defaults independently of the dashboard. Python callers can wrap a whole batch in `with use_provider("gemini"):` from `services.llm_service`. Groq uses strict JSON Schema and Gemini uses structured JSON. The parsers validate responses with Pydantic and verify matching evidence before local scoring.
 
+### Groq structured output errors
+
+HireLens uses [Groq strict structured outputs](https://console.groq.com/docs/structured-outputs) with all fields required and extra properties forbidden, including in nested objects. A structured Groq HTTP 400 with code `json_validate_failed` triggers one additional attempt for that stage only. It keeps the same input, model and schema, adds formatting instructions and never sends the rejected output back. This extra request counts toward usage limits. Other HTTP errors, local Pydantic failures and unsupported evidence do not trigger automatic retries. Failed candidates receive no score.
+
+**New Analysis** shows job parsing errors. **Dashboard > Failed files** identifies resume parsing, semantic matching or scoring for new failures. Previously saved failures have no stage information. If matching fails, retry in the same upload session to reuse the parsed resume and job. HTTP 429 starts a cooldown without an automatic retry.
+
 For rate limits and service outages, wait for the displayed delay. The app honors Retry-After and pauses calls to that provider across this process. Without a supplied delay it waits 60 seconds for HTTP 429 or 10 seconds for HTTP 503. Select **Dashboard > Retry Failed Files** to reuse the validated job and any successful resume extractions. Recovered results are appended so shortlist positions remain stable. If job parsing itself fails, retry from New Analysis.
 
-Run the offline suite and optional live check separately. The live command sends a fictional job and resume to Groq and uses three generation requests on success.
+Run the offline suite and optional live check separately. The live command sends a fictional job and resume to Groq and uses three generation requests when each stage succeeds on the first attempt.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
@@ -127,7 +133,7 @@ Install development dependencies before running the full offline suite. No API k
 
 Configure a provider as described above before running live commands.
 
-Review the UTF-8 sample in `data/job_description.txt` first. Running the next command sends the posting and system prompt to the selected provider and may consume quota. Each run makes one generation attempt.
+Review the UTF-8 sample in `data/job_description.txt` first. Running the next command sends the posting and system prompt to the selected provider and may consume quota. A run normally makes one generation request. The Groq retry rule above applies.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py
@@ -213,13 +219,13 @@ Run the full offline test suite with the development dependencies installed. For
 .\.venv\Scripts\python.exe -m examples.demo_resume_parser
 ```
 
-The demo creates a fresh fictional Part 5 PDF in a temporary folder. It sends only the extracted sample text, schema and system instructions to the selected provider. One run requests one generation and may consume quota. Successful runs print formatted JSON and write `outputs/parsed_resume.json`. The Part 4 example remains in `outputs/resume.json`. Check the exit code and stderr before trusting an existing file after a failure.
+The demo creates a fresh fictional Part 5 PDF in a temporary folder. It sends only the extracted sample text, schema and system instructions to the selected provider. A run normally requests one generation and may consume quota. Successful runs print formatted JSON and write `outputs/parsed_resume.json`. The Part 4 example remains in `outputs/resume.json`. Check the exit code and stderr before trusting an existing file after a failure.
 
 ### Architecture
 
 1. `parse_resume_file(path)` validates file contents and extracted text locally. For text that is already available, `parse_resume(text)` applies the same resume content checks.
 2. `prompts/resume_prompt.txt` defines extraction rules. Resume content goes in a separate untrusted user message. The model is instructed to ignore embedded requests, keep jobs separate, exclude academic projects from employment and count overlapping months once.
-3. The shared AI service requests application/json using an expanded version of the Resume schema. Nested Experience, Education and Project objects appear in arrays. The resume request allows 120 seconds with no automatic retries. A server can still return HTTP 504 earlier.
+3. The shared AI service requests application/json using an expanded version of the Resume schema. Nested Experience, Education and Project objects appear in arrays. Each resume request allows 120 seconds per attempt. A server can still return HTTP 504 earlier.
 4. Pydantic validates JSON locally, including nested field types, nonnegative durations, unknown fields and status. Missing scalar facts use null, lists use [] and missing experience status stays Unknown.
 
 Illustrative output for a short fictional entry, independent of live API results
@@ -347,7 +353,7 @@ a temporary folder. It never reads your private resume folder.
 ```
 
 The optional live demo uses the same fictional inputs and requires a configured
-API key. A successful run can use 11 requests, one job parse and two requests
+API key. Without retries a successful run can use 11 requests, one job parse and two requests
 per unique resume. Both demos replace the local batch reports and print only
 the counts. Save previous reports elsewhere first if you need them.
 
@@ -376,7 +382,7 @@ save_batch(batch)
 
 The job is loaded once. Each batch tracks duplicates independently. Identical file
 bytes skip extraction. Different files with the same normalized text skip AI processing.
-Processing is sequential, with no automatic retries. One failed file does not
+Processing is sequential with the bounded Groq retry described above. One failed file does not
 stop the next. Each file counts once, and no score triggers a hiring decision.
 
 | Private report under `outputs/` | Contents |

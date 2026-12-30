@@ -83,11 +83,12 @@ def render():
                        ("failed_resumes", "Failed files")]:
         records = S.batch[key]
         if records:
-            with st.expander(f"{label} · {len(records)}"):
+            with st.expander(f"{label} · {len(records)}", expanded=key == "failed_resumes"):
                 for row in records:
-                    st.html(f'<div class="file"><b>{safe(row["file"])}</b>{safe(row["reason"])}</div>')
+                    stage = f'{safe(row["stage"])} \u00b7 ' if row.get("stage") else ""
+                    st.html(f'<div class="file"><b>{safe(row["file"])}</b>{stage}{safe(row["reason"])}</div>')
     if S.live and S.get("pending"):
-        st.caption(f"Retry sends failed files only to {LABELS[S.provider]} using the original job.")
+        st.caption(f"Retry reuses validated data and sends only unfinished requests to {LABELS[S.provider]} using the original job.")
         if st.button("Retry Failed Files"):
             with st.spinner("Retrying failed files"), use_provider(S.provider):
                 try:

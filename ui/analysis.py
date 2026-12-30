@@ -75,7 +75,8 @@ def analyze(docs, responses, confirm=False):
             return
         except (ValueError, ProviderError) as error:
             status.update(label="Analysis stopped", state="error")
-            st.error(str(error) if isinstance(error, ProviderError) else "Invalid job input or JSON response. Check the job description and retry.")
+            reason = str(error) if isinstance(error, ProviderError) else "Invalid job input or response. Check the job description and retry."
+            st.error(f"Job parsing failed. {reason}")
             return
         status.update(label="Preparing reports")
         if S.live:

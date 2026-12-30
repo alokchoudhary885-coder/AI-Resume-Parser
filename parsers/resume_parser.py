@@ -46,7 +46,7 @@ def _request_resume(resume_text: str) -> Resume:
     if not prompt:
         raise ValueError("Resume system prompt is empty.")
 
-    # Give nested extraction more time without retrying a chargeable request.
+    # Allow up to two minutes per nested extraction request.
     raw = generate_response(
         prompt, resume_text, response_json_schema=_response_schema(), timeout_ms=120_000
     )

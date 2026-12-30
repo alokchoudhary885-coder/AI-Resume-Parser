@@ -38,6 +38,7 @@ def _process(job, resume_files, *, parse_file=None, match=None, progress=None, c
             results.append(summary)
             evidence.append({"file": name, "matching": detail})
             continue
+        stage = "Resume parsing"
         try:
             if progress:
                 progress(index, "Extracting resume data")
@@ -49,9 +50,11 @@ def _process(job, resume_files, *, parse_file=None, match=None, progress=None, c
                     skipped.append(resume)
                 continue
 
+            stage = "Semantic matching"
             if progress:
-                progress(index, "Analyzing requirements")
+                progress(index, stage)
             matching = (match or match_job_resume)(job, resume)
+            stage = "Scoring"
             if progress:
                 progress(index, "Calculating coverage")
             summary = generate_summary(matching, resume)
@@ -59,7 +62,8 @@ def _process(job, resume_files, *, parse_file=None, match=None, progress=None, c
         except ProviderError as error:
             reason = str(error)  # The shared service sanitizes SDK errors.
         except ValueError:
-            reason = "Invalid structured response or unsupported evidence"
+            reason = ("Invalid structured response or unsupported evidence" if stage == "Semantic matching"
+                      else "Response failed validation. Check the document and try again.")
         except Exception as error:
             # Preserve the failure type without leaking SDK messages or document text.
             reason = f"Unable to process resume ({type(error).__name__})"
@@ -67,7 +71,7 @@ def _process(job, resume_files, *, parse_file=None, match=None, progress=None, c
             results.append(summary)
             evidence.append({"file": name, "matching": detail})
             continue
-        failed.append({"file": name, "status": "Failed", "reason": reason})
+        failed.append({"file": name, "status": "Failed", "stage": stage, "reason": reason})
 
     duplicates = sum(item["reason"] == "Duplicate resume" for item in skipped)
     return {
