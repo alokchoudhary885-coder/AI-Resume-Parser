@@ -17,7 +17,8 @@ from google.genai import errors, types
 from services import access
 
 # The SDK can include full request options in debug records.
-logging.getLogger("groq._base_client").setLevel(logging.WARNING)
+for name in ("groq._base_client", "google_genai", "httpx", "httpx2", "httpcore", "httpcore2"):
+    logging.getLogger(name).setLevel(logging.WARNING)
 
 DEFAULT_MODEL = "gemini-3.5-flash"
 MODELS = {"groq": "openai/gpt-oss-120b", "gemini": DEFAULT_MODEL}
@@ -42,17 +43,27 @@ def show_countdown(callback):
         _countdown.reset(token)
 
 
-def _pace(provider):
+def _interval():
     try:
         interval = float(access.setting("GROQ_REQUEST_INTERVAL_SECONDS", "3"))
     except ValueError:
         interval = 3
     if not math.isfinite(interval) or not 0 <= interval <= 3600:
         interval = 3
+    return interval
+
+
+def _record_dispatch(request):
+    # SDK initialization and serialization can delay the first HTTP request.
+    # The provider lock is held through dispatch, including this hook.
+    _next_start["groq"] = time.monotonic() + _interval()
+
+
+def _pace(provider):
     delay = _next_start.get(provider, 0) - time.monotonic()
     if delay > 0:
         time.sleep(delay)
-    _next_start[provider] = time.monotonic() + interval
+    _next_start[provider] = time.monotonic() + _interval()
 
 
 
@@ -122,7 +133,10 @@ def _guarded_client(factory):
 def groq_client():
     if not configured("groq"):
         raise ProviderError("Missing GROQ_API_KEY. Configure it locally.")
-    return groq.Groq(api_key=access.setting("GROQ_API_KEY"), max_retries=0, timeout=60)
+    transport = groq.DefaultHttpxClient(event_hooks={"request": [_record_dispatch]},
+                                        follow_redirects=False)
+    return groq.Groq(api_key=access.setting("GROQ_API_KEY"), max_retries=0, timeout=60,
+                     base_url="https://api.groq.com", http_client=transport)
 
 
 @_guarded_client

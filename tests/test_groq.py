@@ -278,6 +278,15 @@ def test_manual_only(client, delay, code, message):
     assert service.time.now == 100
 
 
+def test_pacing_includes_first_request_setup(client, monkeypatch):
+    monkeypatch.setenv("GROQ_REQUEST_INTERVAL_SECONDS", "3")
+    service._pace("groq")
+    service.time.sleep(0.6)
+    service._record_dispatch(None)
+    service._pace("groq")
+    assert service.time.now == pytest.approx(103.6)
+
+
 def test_timeout_and_pacing(client, monkeypatch):
     monkeypatch.setenv("GROQ_REQUEST_INTERVAL_SECONDS", "5")
     create = client.chat.completions.create

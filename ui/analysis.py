@@ -104,6 +104,8 @@ def action_button(label, **kwargs):
 
 
 def analyze(docs, confirm=False):
+    if S.live:
+        jobs.check_storage()
     with st.status("Validating documents", expanded=True) as status:
         st.write("Local validation complete")
         if S.live:
@@ -216,6 +218,7 @@ def render():
     confirm = False
     if S.shortlist or S.get("job"):
         confirm = st.checkbox("Replace the current analysis and shortlist", key=f"replace_{S.revision}")
+        st.caption("Replaced results and shortlists remain in Manage Jobs under Analysis history.")
         allowed = allowed and confirm
     if action_button("Reanalyze Resumes" if changed_job() else "Analyze Resumes", type="primary", icon=":material/arrow_forward:",
                  width="stretch", disabled=not allowed):

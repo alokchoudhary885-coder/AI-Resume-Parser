@@ -1,6 +1,7 @@
 """Extract resume text locally without sending documents to any service."""
 
 import hashlib
+import logging
 import re
 import unicodedata
 from io import BytesIO
@@ -10,6 +11,9 @@ from zipfile import ZipFile
 from docx import Document
 from docx.text.paragraph import Paragraph
 from pypdf import PdfReader, apply_configuration
+
+# Parser repair warnings can contain excerpts of untrusted input.
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_EXPANDED_BYTES = 25 * 1024 * 1024
@@ -77,11 +81,24 @@ def _pdf_text(data: bytes) -> str:
         reader = PdfReader(BytesIO(data), strict=True)
         if reader.is_encrypted:
             raise PermissionError("Password-protected PDF. Provide an unlocked copy.")
+        root = reader.root_object
+        names = root["/Names"] if "/Names" in root else {}
+        if ("/AA" in root or "/JavaScript" in names or "/EmbeddedFiles" in names
+                or ("/OpenAction" in root and isinstance(root["/OpenAction"], dict))):
+            raise InvalidResume("PDF contains active content or attachments")
         if reader.root_object["/Pages"]["/Count"] > MAX_PAGES or len(reader.pages) > MAX_PAGES:
             raise InvalidResume("PDF exceeds page limit")
         pages = []
         length = 0
         for page in reader.pages:
+            if "/AA" in page:
+                raise InvalidResume("PDF contains active content")
+            for reference in page["/Annots"] if "/Annots" in page else ():
+                annotation = reference.get_object()
+                if ("/AA" in annotation or annotation.get("/Subtype") in ("/FileAttachment", "/RichMedia")
+                        or ("/A" in annotation and (annotation["/A"].get("/S") not in ("/GoTo", "/URI")
+                                                  or "/Next" in annotation["/A"]))):
+                    raise InvalidResume("PDF contains active content or attachments")
             pages.append(page.extract_text() or "")
             length += len(pages[-1])
             if length > MAX_TEXT_CHARS:
@@ -133,8 +150,16 @@ def _docx_text(data: bytes) -> str:
                 raise InvalidResume("DOCX exceeds extraction limits")
             if any(e.flag_bits & 1 for e in entries):
                 raise InvalidResume("Password-protected DOCX")
+            names = {entry.filename.casefold() for entry in entries}
+            if len(names) != len(entries) or any(
+                    "\\" in name or name.startswith("/") or ".." in name.split("/")
+                    or name.endswith("vbaproject.bin") or name.startswith(("word/activex/", "word/embeddings/"))
+                    for name in names):
+                raise InvalidResume("Unsafe DOCX package or embedded content")
             if not {"[Content_Types].xml", "word/document.xml"} <= set(archive.namelist()):
                 raise InvalidResume("Invalid or corrupt DOCX package")
+            if b"macroenabled" in archive.read("[Content_Types].xml").lower():
+                raise InvalidResume("Macro-enabled documents are unsupported")
             if archive.testzip() is not None:
                 raise InvalidResume("Corrupt DOCX archive")
         document = Document(BytesIO(data))

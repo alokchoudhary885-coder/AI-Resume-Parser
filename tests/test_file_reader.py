@@ -83,6 +83,29 @@ def test_docx_unicode_and_empty_paragraphs(tmp_path):
     assert read_resume(path) == "नमस्ते\n\nMünchen • 東京"
 
 
+def test_reject_active_pdf(tmp_path):
+    from pypdf.actions import JavaScript
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.add_open_action(JavaScript("void(0)"))
+    path = tmp_path / "active.pdf"
+    writer.write(path)
+    with pytest.raises(ValueError, match="active content"):
+        read_pdf(path)
+
+
+@pytest.mark.parametrize("name", ["word/vbaProject.bin", "word/embeddings/item.bin", "../item.xml"])
+def test_reject_unsafe_docx(tmp_path, name):
+    from zipfile import ZipFile
+    path = tmp_path / "active.docx"
+    Document().save(path)
+    with ZipFile(path, "a") as archive:
+        archive.writestr(name, b"fixture")
+    with pytest.raises(ValueError, match="Unsafe DOCX"):
+        read_docx(path)
+
+
 def test_empty_docx(tmp_path):
     path = tmp_path / "empty.docx"
     Document().save(path)

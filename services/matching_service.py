@@ -121,6 +121,14 @@ def _check_requirements(
         raise ValueError(f"AI output does not preserve the original {label}.")
 
 
+def _instruction(value: str) -> bool:
+    return bool(re.search(
+        r"\b(?:ignore|override|disregard) (?:all |any )?(?:previous|prior|system) instructions?\b"
+        r"|\b(?:give|assign) (?:me |this candidate )?(?:a )?(?:perfect score|100%)",
+        " ".join(value.split()), re.I,
+    ))
+
+
 def _check_comparison_evidence(
     comparison: RequirementComparison,
     safe_resume: dict[str, Any],
@@ -134,7 +142,8 @@ def _check_comparison_evidence(
             or (source_prefix and not source.startswith(source_prefix))):
         raise ValueError("AI output cites unsupported resume evidence.")
     text = _resolve_source(source, safe_resume)
-    if text is None or "[redacted]" in comparison.supporting_evidence or comparison.supporting_evidence not in text:
+    if (text is None or _instruction(text) or "[redacted]" in comparison.supporting_evidence
+            or comparison.supporting_evidence not in text):
         raise ValueError("AI output cites unsupported resume evidence.")
 
 
@@ -219,7 +228,8 @@ def _check_evidence(result: MatchingResult, job: JobDescription, resume: Resume)
         if role.role != cited_role:
             raise ValueError("AI output invents a work-history role.")
         evidence = _resolve_source(role.evidence_source, safe_resume)
-        if evidence is None or "[redacted]" in role.supporting_evidence or role.supporting_evidence not in evidence:
+        if (evidence is None or _instruction(evidence) or "[redacted]" in role.supporting_evidence
+                or role.supporting_evidence not in evidence):
             raise ValueError("AI output cites unsupported work-history evidence.")
 
     comparison = result.experience.comparison

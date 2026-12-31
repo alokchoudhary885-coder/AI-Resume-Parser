@@ -64,6 +64,13 @@ def limit(name):
     return max(1, value)
 
 
+def production():
+    # A hosted OAuth callback also fails closed if the operator omitted APP_ENV.
+    auth = secret("auth") or {}
+    return (setting("APP_ENV", "local").lower() != "local"
+            or str(auth.get("redirect_uri", "")).lower().startswith("https://"))
+
+
 def google_ready():
     auth = secret("auth") or {}
     try:
@@ -71,7 +78,8 @@ def google_ready():
     except ValueError:
         return False
     local = callback.hostname in ("localhost", "127.0.0.1") and callback.scheme == "http"
-    return bool(callback.hostname and (callback.scheme == "https" or local)
+    return bool(callback.hostname and not callback.username and not callback.password
+                and (callback.scheme == "https" or (local and not production()))
                 and not callback.query and not callback.fragment
                 and auth.get("server_metadata_url") == GOOGLE_METADATA
                 and auth.get("client_id") and auth.get("client_secret")
@@ -86,7 +94,8 @@ def identity():
         return None
     if user.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
         return None
-    if user.get("email_verified") is not True or not user.get("sub"):
+    if (user.get("email_verified") is not True or not isinstance(user.get("sub"), str)
+            or not user["sub"].strip()):
         return None
     expiry = user.get("exp")
     if not isinstance(expiry, (float, int)) or not expiry > time.time():
@@ -102,6 +111,7 @@ def require_hr():
     subject = identity()
     if not subject or st.session_state.get("_owner") != subject:
         raise AccessDenied("Sign in with an approved HR account.")
+    return subject
 
 
 def check_batch(count, description=None):

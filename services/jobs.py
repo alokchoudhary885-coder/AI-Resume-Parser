@@ -1,11 +1,15 @@
-"""Local, account-scoped job storage. Never persist Streamlit session state."""
-from contextlib import closing, contextmanager
+"""Account-scoped HireLens jobs. Original documents stay in the active session."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
-import sqlite3
+import time
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
 
 from schemas.job_schema import JobDescription
-from services import access
+from services import access, database
+from services.database import accounts, history, jobs
 
 DATABASE = Path(__file__).resolve().parents[1] / "private" / "hirelens.sqlite3"
 
@@ -16,30 +20,14 @@ class JobError(Exception):
 
 @contextmanager
 def _database():
-    access.require_hr()
-    owner = access.identity()
+    owner = access.require_hr()
     if not owner:
         raise access.AccessDenied("Sign in with an approved HR account.")
     try:
-        DATABASE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with closing(sqlite3.connect(DATABASE)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA secure_delete = ON")
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS jobs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    owner TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    analysis TEXT,
-                    shortlist TEXT NOT NULL DEFAULT '[]',
-                    version INTEGER NOT NULL DEFAULT 1
-                )
-            """)
-            db.execute("CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, id)")
+        with database.engine_for(DATABASE).begin() as db:
             yield db, owner
-    except (sqlite3.Error, OSError) as error:
-        raise JobError("Local database unavailable. Check permissions and disk space.") from error
+    except (sa.exc.SQLAlchemyError, OSError, database.StorageError, ValueError, KeyError, TypeError):
+        raise JobError("Database unavailable. Check configuration, permissions and migrations.") from None
 
 
 def _check(found):
@@ -54,30 +42,47 @@ def _validate(title, description):
         raise JobError("Job description is too long.")
 
 
-def list_jobs(*, with_scores=False):
-    extra = "" if not with_scores else """,
-        (SELECT json_group_array(json_extract(value, '$.score'))
-         FROM json_each(jobs.analysis, '$.batch.batch_results')) AS scores"""
+def _owned(owner, job_id, version):
+    _check(type(version) is int and version > 0)
+    return (jobs.c.owner == owner) & (jobs.c.id == job_id) & (jobs.c.version == version)
 
+
+def list_jobs(*, with_scores=False):
     with _database() as (db, owner):
-        return db.execute(f"""
-            SELECT id, title, description, version, analysis IS NOT NULL AS analyzed,
-                   coalesce(json_array_length(analysis, '$.batch.batch_results'), 0) AS candidates,
-                   json_array_length(shortlist) AS shortlisted{extra}
-            FROM jobs WHERE owner = ? ORDER BY id DESC
-        """, (owner,)).fetchall()
+        c = jobs.c
+        if db.dialect.name == "postgresql":
+            results = sa.cast(c.analysis, postgresql.JSONB)["batch"]["batch_results"]
+            count = sa.func.jsonb_array_length(results)
+            shortlisted = sa.func.jsonb_array_length(sa.cast(c.shortlist, postgresql.JSONB))
+            scores = sa.func.coalesce(sa.cast(sa.func.jsonb_path_query_array(
+                results, sa.cast("$[*].score", postgresql.JSONPATH)), sa.Text), "[]")
+        else:
+            count = sa.func.json_array_length(c.analysis, "$.batch.batch_results")
+            shortlisted = sa.func.json_array_length(c.shortlist)
+            scores = sa.literal_column("""(SELECT json_group_array(json_extract(value, '$.score'))
+                FROM json_each(jobs.analysis, '$.batch.batch_results'))""")
+        query = sa.select(c.id, c.title, c.description, c.version, c.analysis.is_not(None).label("analyzed"),
+                          sa.func.coalesce(count, 0).label("candidates"), shortlisted.label("shortlisted"))
+        if with_scores:
+            query = query.add_columns(scores.label("scores"))
+        return db.execute(query.where(c.owner == owner).order_by(c.id.desc())).mappings().all()
+
+
+def check_storage():
+    """Fail before sending a new batch to the AI provider if the store is unavailable."""
+    with _database() as (db, owner):
+        db.execute(sa.select(jobs.c.id).where(jobs.c.owner == owner).limit(1))
 
 
 def check_version(job_id, version):
     """Stop a stale tab before showing obsolete results or starting more AI calls."""
     with _database() as (db, owner):
-        _check(db.execute("SELECT 1 FROM jobs WHERE owner = ? AND id = ? AND version = ?",
-                          (owner, job_id, version)).fetchone())
+        _check(db.scalar(sa.select(jobs.c.id).where(_owned(owner, job_id, version))))
 
 
 def load(job_id):
     with _database() as (db, owner):
-        row = db.execute("SELECT * FROM jobs WHERE owner = ? AND id = ?", (owner, job_id)).fetchone()
+        row = db.execute(sa.select(jobs).where(jobs.c.owner == owner, jobs.c.id == job_id)).mappings().first()
         _check(row)
         data = dict(job_id=row["id"], job_version=row["version"], job_title=row["title"],
                     description=row["description"], role=row["title"])
@@ -93,36 +98,43 @@ def load(job_id):
 def create(title, description, *, analysis=None):
     with _database() as (db, owner):
         _validate(title, description)
-        return db.execute("""
-            INSERT INTO jobs(owner, title, description, analysis) VALUES (?, ?, ?, ?)
-        """, (owner, title.strip(), description, analysis)).lastrowid
+        dialect = postgresql if db.dialect.name == "postgresql" else sqlite
+        db.execute(dialect.insert(accounts).values(owner=owner).on_conflict_do_nothing())
+        return db.execute(jobs.insert().values(owner=owner, title=title.strip(),
+                                              description=description, analysis=analysis)).inserted_primary_key[0]
+
+
+def _current(db, condition):
+    row = db.execute(sa.select(jobs).where(condition).with_for_update()).mappings().first()
+    _check(row)
+    return row
+
+
+def _archive(db, row):
+    if row["analysis"] is not None:
+        values = {key: row[key] for key in ("owner", "version", "title", "description", "analysis", "shortlist")}
+        db.execute(history.insert().values(**values, job_id=row["id"], archived_at=int(time.time())))
 
 
 def edit(job_id, version, title, description, *, confirm=False):
     with _database() as (db, owner):
         _validate(title, description)
-        row = db.execute("""
-            SELECT description, analysis IS NOT NULL AS analyzed FROM jobs
-            WHERE owner = ? AND id = ? AND version = ?
-        """, (owner, job_id, version)).fetchone()
-        _check(row)
-        changed = description != row["description"]
-        if changed and row["analyzed"] and not confirm:
-            raise JobError("Confirm clearing the previous analysis and shortlist.")
-        _check(db.execute("""
-            UPDATE jobs SET title = ?, description = ?, version = version + 1,
-                analysis = CASE WHEN ? THEN NULL ELSE analysis END,
-                shortlist = CASE WHEN ? THEN '[]' ELSE shortlist END
-            WHERE owner = ? AND id = ? AND version = ?
-        """, (title.strip(), description, changed, changed, owner, job_id, version)).rowcount)
+        condition = _owned(owner, job_id, version)
+        row = _current(db, condition)
+        values = dict(title=title.strip(), description=description, version=version + 1)
+        if description != row["description"] and row["analysis"] is not None:
+            if not confirm:
+                raise JobError("Confirm clearing the previous analysis and shortlist.")
+            _archive(db, row)
+            values.update(analysis=None, shortlist="[]")
+        _check(db.execute(jobs.update().where(condition).values(**values)).rowcount)
 
 
 def delete(job_id, version, *, confirm=False):
     with _database() as (db, owner):
         if not confirm:
             raise JobError("Confirm deletion first.")
-        _check(db.execute("DELETE FROM jobs WHERE owner = ? AND id = ? AND version = ?",
-                          (owner, job_id, version)).rowcount)
+        _check(db.execute(jobs.delete().where(_owned(owner, job_id, version))).rowcount)
 
 
 def save_analysis(result, source, job_id=None, version=None, *, confirm=False):
@@ -133,18 +145,58 @@ def save_analysis(result, source, job_id=None, version=None, *, confirm=False):
     if job_id is None:
         return create(result["role"], description, analysis=analysis), 1
     with _database() as (db, owner):
-        _check(db.execute("""
-            UPDATE jobs SET description = ?, analysis = ?, shortlist = ?, version = version + 1
-            WHERE owner = ? AND id = ? AND version = ? AND (analysis IS NULL OR ?)
-        """, (description, analysis, json.dumps(sorted(result["shortlist"])),
-              owner, job_id, version, confirm)).rowcount)
+        condition = _owned(owner, job_id, version)
+        row = _current(db, condition)
+        _check(row["analysis"] is None or confirm)
+        _archive(db, row)
+        _check(db.execute(jobs.update().where(condition).values(
+            description=description, analysis=analysis, shortlist=json.dumps(sorted(result["shortlist"])),
+            version=version + 1)).rowcount)
     return job_id, version + 1
 
 
 def save_shortlist(job_id, version, indices):
     with _database() as (db, owner):
-        _check(db.execute("""
-            UPDATE jobs SET shortlist = ?, version = version + 1
-            WHERE owner = ? AND id = ? AND version = ? AND analysis IS NOT NULL
-        """, (json.dumps(sorted(indices)), owner, job_id, version)).rowcount)
+        condition = _owned(owner, job_id, version)
+        row = _current(db, condition)
+        _check(row["analysis"] is not None)
+        count = len(json.loads(row["analysis"])["batch"]["batch_results"])
+        _check(all(type(i) is int and 0 <= i < count for i in indices))
+        _check(db.execute(jobs.update().where(condition).values(
+            shortlist=json.dumps(sorted(indices)), version=version + 1)).rowcount)
     return version + 1
+
+
+def archive_list():
+    with _database() as (db, owner):
+        return db.execute(sa.select(history.c.job_id, history.c.version, history.c.title,
+                                    history.c.archived_at).where(history.c.owner == owner)
+                          .order_by(history.c.archived_at.desc())).mappings().all()
+
+
+def archive_report(job_id, version):
+    with _database() as (db, owner):
+        row = db.execute(sa.select(history).where(history.c.owner == owner,
+                         history.c.job_id == job_id, history.c.version == version)).mappings().first()
+        _check(row)
+        return json.dumps(dict(title=row["title"], description=row["description"],
+                               shortlist=json.loads(row["shortlist"]), **json.loads(row["analysis"])))
+
+
+def retention_days():
+    try:
+        days = int(access.setting("HISTORY_RETENTION_DAYS", "90"))
+        if 1 <= days <= 36500:
+            return days
+    except ValueError:
+        pass
+    raise JobError("Configure HISTORY_RETENTION_DAYS between 1 and 36500.")
+
+
+def purge_history(*, confirm=False):
+    with _database() as (db, owner):
+        if not confirm:
+            raise JobError("Confirm deletion first.")
+        cutoff = int(time.time()) - retention_days() * 86400
+        return db.execute(history.delete().where(history.c.owner == owner,
+                                                history.c.archived_at < cutoff)).rowcount

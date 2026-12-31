@@ -1,6 +1,16 @@
 # HireLens AI · Intelligent Resume Analysis
 
-HireLens AI is a local Streamlit workspace for comparing resumes against a job description. Review documented coverage, inspect evidence and manually shortlist candidates. A coverage rating never makes a hiring decision.
+HireLens AI is a Streamlit workspace for comparing resumes against a job description. Review documented coverage, inspect evidence and manually shortlist candidates. A coverage rating never makes a hiring decision.
+
+## Parts 16 and 17 · Storage and deployment
+
+See [deployment instructions](DEPLOYMENT.md), [production readiness](PRODUCTION_READINESS.md) and [verification results](TESTING.md). Use Python 3.14 for the tested environment. Install `requirements-dev.txt` for pytest.
+
+- Local development uses `APP_ENV=local` with an empty `DATABASE_URL` and upgrades SQLite in place on first database access. Back up existing databases first. No user data is sent to PostgreSQL automatically.
+- For managed PostgreSQL, configure a verified TLS `DATABASE_URL` and run `python -m migrate upgrade` with a separate migration owner before launching. Use the restricted database role in the app. Production mode or a hosted HTTPS OAuth callback requires PostgreSQL. Missing or invalid settings block storage. There is no SQLite fallback.
+- `python -m migrate copy PATH --dry-run` checks a read-only offline SQLite snapshot. See the deployment guide for approval, empty-target checks, recovery and explicit import.
+- Replacing a saved analysis archives the previous results, evidence, job description and manual shortlist. **Manage Jobs > Analysis history** lets the owner download a snapshot and confirm purging archived versions older than `HISTORY_RETENTION_DAYS` (default 90). Purging is manual. Confirmed job deletion also deletes that job's history. The owner's Google subject remains in the HR account table.
+- The hosted template is `.streamlit/secrets.toml.example`. The local template is `.streamlit/secrets.example.toml`. Never commit filled templates, private documents or database backups.
 
 ## Start the dashboard
 
@@ -8,7 +18,7 @@ From the project root in PowerShell, with the project virtual environment create
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m streamlit run app.py
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
 ```
 
 Open [HireLens locally](http://localhost:8501) and sign in with an approved Google account. The dashboard shows your saved jobs or a first-job action. No sample candidates are loaded. Inter is bundled under the SIL Open Font License.
@@ -23,7 +33,7 @@ Open [HireLens locally](http://localhost:8501) and sign in with an approved Goog
 - **Settings** controls the provider and session clearing. Use the sun or moon in the header to change theme. Use the fullscreen icon beside the theme button to enter or exit fullscreen in supported browsers. Esc also exits fullscreen.
 - Collapse the sidebar to expand the workspace. On phones the navigation opens over the page. Cards, charts and candidate rows adapt to the available space when you resize or zoom.
 
-The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Live results are saved locally. Keep the database and downloads private.
+The UI keeps documents in the current Streamlit session, validates upload bytes in memory and does not write private batch reports to the shared CLI output folder. Live results are saved in the configured database. Keep the database and downloads private.
 
 ### Google sign-in on Windows
 
@@ -31,7 +41,7 @@ Stop Streamlit first. Use the Google **Web application** OAuth client with the e
 
 ```powershell
 .\.venv\Scripts\python.exe .\setup_google.py
-if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe -m streamlit run app.py }
+if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 }
 ```
 
 Select the JSON in the Windows picker. If no HR allowlist exists, enter your approved Google email in the local dialog. The script writes the client settings and a fresh random cookie secret to the ignored `.streamlit/secrets.toml` with Windows access restricted to your account. Rerunning rotates the cookie secret and invalidates existing sessions. Other settings are retained. Never share or commit the JSON, secrets file or `.env`.
@@ -43,7 +53,7 @@ Open [localhost](http://localhost:8501) using that hostname throughout login. Se
 1. Sign in with an approved Google account. Open **Manage Jobs > Create a job**, enter a title and description, then select **Save job**. This opens the existing live upload screen.
 2. Upload resumes, confirm permission and run **Analyze Resumes**. The active job appears in the page header. Starting a live analysis without a selected job automatically creates one using the parsed role.
 3. Return to **Manage Jobs** to see candidate and shortlist counts. Choose **Upload resumes** for an empty job or **View results** for a saved analysis. Use **New Analysis** to replace that job's batch after confirmation. Shortlist changes save immediately.
-4. Under **Job details and editing**, renaming keeps existing results. Changing an analyzed description requires confirmation to clear that job's results and shortlist. Alternatively, edit from the dashboard and confirm reanalysis. Deleting a job requires separate confirmation.
+4. Under **Job details and editing**, renaming keeps existing results. Changing an analyzed description requires confirmation to archive that job's current results and shortlist. Alternatively, edit from the dashboard and confirm reanalysis. Deleting a job requires separate confirmation.
 
 SQLite is included with Python. HireLens creates `private/hirelens.sqlite3` automatically. After a refresh, restart or logout, sign in with the same account and reopen the job on this machine. Session clearing leaves saved jobs intact.
 

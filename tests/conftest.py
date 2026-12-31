@@ -20,7 +20,7 @@ def isolated_environment(monkeypatch, tmp_path, operator):
     monkeypatch.setattr(socket, "create_connection", block_network)
     monkeypatch.setattr(access, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(access, "secret", lambda name: None)
-    for name in (*access.DEFAULTS, "HR_EMAILS"):
+    for name in (*access.DEFAULTS, "HR_EMAILS", "APP_ENV", "DATABASE_URL", "HISTORY_RETENTION_DAYS"):
         monkeypatch.delenv(name, raising=False)
     # Existing backend and dashboard tests run as a fictional approved operator.
     # Security tests exercise the actual authorization checks separately.

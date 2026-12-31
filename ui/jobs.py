@@ -1,8 +1,10 @@
 """Manage saved jobs and open them in the existing live workspace."""
+from datetime import datetime, timezone
+
 import streamlit as st
 
 from services import access, jobs
-from ui import insights
+from ui import exports, insights
 from ui.components import S, clear, goto, safe
 
 
@@ -42,7 +44,7 @@ def job_card(row):
             replacing = row["analyzed"] and description != row["description"]
             confirm = False
             if replacing:
-                st.warning("Changing this description removes the saved analysis and shortlist.")
+                st.warning("Changing this description moves the analysis and shortlist to history.")
                 confirm = st.checkbox("Clear results and shortlist for this job", key=f"reset_{key}")
             if st.button("Save changes", key=f"edit_{key}", disabled=replacing and not confirm):
                 jobs.edit(job_id, version, title, description, confirm=confirm)
@@ -57,7 +59,7 @@ def job_card(row):
                 S.notice = "Job updated"
                 st.rerun()
             st.divider()
-            remove = st.checkbox("Permanently delete this job, results and shortlist",
+            remove = st.checkbox("Permanently delete this job, results, history and shortlist",
                                  key=f"remove_{key}")
             if st.button("Delete job", disabled=not remove, key=f"delete_{key}",
                          icon=":material/delete_outline:"):
@@ -89,6 +91,27 @@ def render():
                 st.info("No jobs match this search.")
         for row in rows:
             job_card(row)
+        archives = jobs.archive_list()
+        if archives:
+            with st.expander("Analysis history"):
+                index = st.selectbox("Archived analysis", range(len(archives)),
+                                     format_func=lambda i: archive_label(archives[i]))
+                item = archives[index]
+                if st.checkbox("Prepare private history download"):
+                    exports.private_file("Download archived JSON",
+                                         jobs.archive_report(item["job_id"], item["version"]),
+                                         "analysis-history.json", "application/json")
+                days = jobs.retention_days()
+                if st.checkbox(f"Delete my archived analyses older than {days} days"):
+                    if st.button("Confirm history deletion"):
+                        count = jobs.purge_history(confirm=True)
+                        S.notice = f"Deleted {count} archived analyses"
+                        st.rerun()
+
+
+def archive_label(row):
+    stamp = datetime.fromtimestamp(row["archived_at"], timezone.utc)
+    return f'{row["title"]} · Job {row["job_id"]} · v{row["version"]} · {stamp:%Y-%m-%d %H:%M} UTC'
 
 
 def overview():

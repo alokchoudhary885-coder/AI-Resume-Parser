@@ -1,6 +1,7 @@
 """In-memory reports for the current session only."""
 import base64
 import csv
+import unicodedata
 from io import StringIO
 
 import streamlit as st
@@ -47,7 +48,7 @@ _browser_file = st.components.v2.component(
 
 def private_file(label, data, filename, mime, *, preview=False, disabled=False):
     access.require_hr()
-    raw = data.encode("utf-8") if isinstance(data, str) else data
+    raw = b"" if disabled else data.encode("utf-8") if isinstance(data, str) else data
     _browser_file(data=dict(label=label, filename=filename, mime=mime, preview=preview,
                             disabled=disabled, content=base64.b64encode(raw).decode("ascii")),
                   key=f"private_{label}", width="stretch" if preview else "content")
@@ -64,8 +65,12 @@ def cell(value):
     if isinstance(value, list):
         value = ", ".join(value)
     # Spreadsheet readers may execute formulas even in quoted CSV fields.
-    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
-        return "'" + value
+    if isinstance(value, str):
+        normalized = unicodedata.normalize("NFKC", value)
+        first = next((c for c in normalized if not c.isspace()
+                      and unicodedata.category(c) not in ("Cc", "Cf")), "")
+        if first in ("=", "+", "-", "@") or value.startswith(("\t", "\r", "\n")):
+            return "'" + value
     return value
 
 

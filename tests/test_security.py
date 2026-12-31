@@ -232,6 +232,18 @@ def test_cached_client_still_checks_authorization(hr, monkeypatch):
     factory.assert_called_once()
 
 
+@pytest.mark.parametrize("text", ["\ufeff=1", "  \u200b+1", "＠name", "＝1", "\tvalue", "\rvalue"])
+def test_csv_hidden_prefixes(text):
+    assert exports.cell(text) == "'" + text
+
+
+def test_disabled_download_omits_bytes(hr, monkeypatch):
+    component = Mock()
+    monkeypatch.setattr(exports, "_browser_file", component)
+    exports.private_file("report", "private", "report.json", "application/json", disabled=True)
+    assert component.call_args.kwargs["data"]["content"] == ""
+
+
 def test_untrusted_filenames(hr):
     docs = workspace.screen([("../folder/cv\u202e.pdf", b"invalid")])
     name, _, record = next(iter(docs.values()))
