@@ -48,12 +48,17 @@ ENCODING_ERROR = ("Password encoding failed. Enter the original password separat
                   "without URL encoding, quotes or line breaks.")
 
 
-def hidden(prompt, *, mask=False):
+def hidden(prompt):
     if not sys.stdin.isatty():
         raise SetupError("Use an interactive PowerShell terminal. Redirected input is disabled.")
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
-        return getpass.getpass(prompt, echo_char="*" if mask else None)
+        # Windows Terminal delivers Ctrl+V and right-click paste as ordinary input.
+        value = getpass.getpass(prompt, echo_char="*")
+    if "\x16" in value:
+        raise SetupError("The terminal did not handle Ctrl+V. Retry with right-click paste "
+                         "or enable the Ctrl+V paste shortcut in Windows Terminal.")
+    return value
 
 
 def validate_uri(uri):
@@ -226,9 +231,11 @@ def save_runtime(url):
 
 def setup():
     check_driver()
-    uri = hidden("Session pooler URI with password placeholder (masked): ", mask=True)
-    validate_uri(uri)
-    url = connection_url(uri, hidden("Original database password for this role (hidden, unencoded): "))
+    uri = hidden("Session pooler URI with password placeholder (masked): ")
+    role = validate_uri(uri)["role"]
+    label = "Database" if role == "postgres" else "Application"
+    url = connection_url(uri, hidden(f"{label} password (masked, unencoded): "))
+    print(f"{label} password received.")
     preflight(url)
     if url.username.startswith("postgres."):
         with connected(url) as db:
@@ -243,8 +250,9 @@ def setup():
             else:
                 print("Existing schema detected. Verification only. No upgrades will run.")
             supabase.check_role(db)
-        password = hidden("Separate hirelens_app password (hidden): ")
+        password = hidden("Separate hirelens_app password (masked, unencoded): ")
         validate_password(password)
+        print("Application password received.")
         if password == url.password:
             raise SetupError("Enter a valid application password distinct from the migration password.")
         runtime = url.set(username=url.username.replace("postgres.", "hirelens_app."), password=password)

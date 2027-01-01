@@ -2,6 +2,7 @@
 import getpass
 import socket
 import ssl
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 import warnings
 
@@ -95,7 +96,7 @@ def mocked(local, monkeypatch):
 def test_confirmed_setup(local, mocked, capsys, caplog):
     before = tomlkit.parse(local.read_text()).unwrap()
     assert setup.main() == 0
-    assert [call.kwargs["echo_char"] for call in getpass.getpass.call_args_list] == ["*", None, None]
+    assert [call.kwargs["echo_char"] for call in getpass.getpass.call_args_list] == ["*", "*", "*"]
     assert any(str(call.args[0]) == "SELECT 1" for call in mocked.scalar.call_args_list)
     supabase.initialize.assert_called_once()
     supabase.verify_runtime.assert_called_once()
@@ -106,7 +107,10 @@ def test_confirmed_setup(local, mocked, capsys, caplog):
     assert database.postgres_url(saved, production=True) == setup.connection_url(RUNTIME, APP_PASSWORD)
     assert (setup.ROOT / ".env").read_text() == "# untouched"
     assert (setup.ROOT / "private/hirelens.sqlite3").read_bytes() == b"untouched"
-    output = str(capsys.readouterr()) + caplog.text
+    captured = capsys.readouterr()
+    assert captured.out.count("Database password received.") == 1
+    assert captured.out.count("Application password received.") == 1
+    output = str(captured) + caplog.text
     assert all(item not in output for item in (URI, OWNER_PASSWORD, APP_PASSWORD, saved))
 
 
@@ -146,13 +150,42 @@ def test_default_stop_and_existing_schema(local, mocked, monkeypatch, fresh):
     assert local.read_bytes() == original
 
 
-def test_runtime_only(local, mocked):
+def test_runtime_only(local, mocked, capsys):
     getpass.getpass.side_effect = [RUNTIME, APP_PASSWORD]
     assert setup.main() == 0
+    assert getpass.getpass.call_args.kwargs["echo_char"] == "*"
+    output = capsys.readouterr().out
+    assert "Application password received." in output
+    assert "Database password received." not in output
+    assert APP_PASSWORD not in output
     supabase.initialize.assert_not_called()
     supabase.verify_runtime.assert_called_once()
     with pytest.raises(setup.SetupError):
         setup.save_runtime(setup.connection_url(URI, OWNER_PASSWORD))
+
+
+@pytest.mark.skipif(not hasattr(getpass, "win_getpass"), reason="Windows console input")
+def test_windows_masked_typing_backspace_and_paste(local, monkeypatch):
+    # Simulate typed characters, a correction and the text delivered by terminal paste.
+    console = Mock()
+    console.getwch.side_effect = iter("xy\b" + APP_PASSWORD + "\r")
+    monkeypatch.setattr(getpass, "msvcrt", console)
+    monkeypatch.setattr(getpass, "sys", SimpleNamespace(stdin=setup.sys.stdin, __stdin__=setup.sys.stdin))
+    assert setup.hidden("Prompt ") == "x" + APP_PASSWORD
+    displayed = "".join(call.args[0] for call in console.putwch.call_args_list)
+    assert displayed == "Prompt **\b \b" + "*" * len(APP_PASSWORD) + "\r\n"
+
+
+@pytest.mark.parametrize("value", ["", "\x16"])
+def test_failed_input_not_confirmed(local, mocked, capsys, value):
+    getpass.getpass.side_effect = [URI, value]
+    assert setup.main() == 1
+    output = capsys.readouterr().out
+    assert "password received" not in output
+    if value:
+        assert "right-click paste" in output
+    socket.create_connection.assert_not_called()
+    database.new_engine.assert_not_called()
 
 
 def assert_private_failure(local, capsys, caplog, expected):
