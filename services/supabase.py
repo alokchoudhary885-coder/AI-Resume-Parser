@@ -18,17 +18,28 @@ OWNER_CHECK = "owner = NULLIF(current_setting('hirelens.owner', true), '')"
 
 
 def check_role(db):
-    restricted = db.scalar(sa.text("""
-        SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole
-                   OR rolreplication OR rolbypassrls)
-           AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
-           AND NOT has_database_privilege(r.oid, current_database(), 'CREATE')
-           AND NOT has_schema_privilege(r.oid, 'public', 'CREATE')
+    role = db.execute(sa.text("""
+        SELECT rolcanlogin, has_database_privilege(r.oid, current_database(), 'CONNECT'),
+               rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls,
+               EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid),
+               has_database_privilege(r.oid, current_database(), 'CREATE')
+                   OR has_schema_privilege(r.oid, 'public', 'CREATE')
         FROM pg_roles r WHERE rolname = 'hirelens_app'
-    """))
-    if not restricted:
-        raise SetupError("Create a dedicated hirelens_app login in Database Roles with no "
-                         "memberships, elevated privileges or schema creation rights.")
+    """)).one_or_none()
+    if role is None:
+        raise SetupError("Missing restricted login. Create a dedicated hirelens_app role "
+                         "in Database Roles as described in DEPLOYMENT.md.")
+    login, connect, elevated, memberships, create = role
+    if not login or not connect:
+        raise SetupError("Check LOGIN and database CONNECT for the dedicated hirelens_app role.")
+    if elevated:
+        raise SetupError("The dedicated hirelens_app login must have no admin, creation, "
+                         "replication or RLS bypass attributes. Review Database Roles.")
+    if memberships:
+        raise SetupError("Use a dedicated hirelens_app login with no role memberships.")
+    if create is not False:
+        raise SetupError("Review effective CREATE rights on the database and public schema. "
+                         "The dedicated hirelens_app login must have neither.")
 
 
 def needs_schema(db):
@@ -71,6 +82,10 @@ def _check_policies(db):
 
 def verify_runtime(db):
     check_role(db)
+    if needs_schema(db):
+        raise SetupError("HireLens schema missing. Run first-time setup with the migration login.")
+    if not db.scalar(sa.text("SELECT to_regclass('hirelens.jobs_id_seq') IS NOT NULL")):
+        raise SetupError("Jobs sequence missing. Review the existing schema and migrations.")
     if not db.scalar(sa.text("""
         SELECT current_user = 'hirelens_app' AND session_user = current_user
            AND has_schema_privilege('hirelens', 'USAGE')
@@ -80,7 +95,8 @@ def verify_runtime(db):
            AND has_sequence_privilege('hirelens.jobs_id_seq', 'USAGE')
            AND NOT has_sequence_privilege('hirelens.jobs_id_seq', 'SELECT, UPDATE, USAGE WITH GRANT OPTION')
     """)):
-        raise SetupError("Check runtime identity, private schema and sequence privileges.")
+        raise SetupError("Check the restricted login, schema and sequence USAGE, grant "
+                         "options and API role isolation against DEPLOYMENT.md.")
     # Include inherited and PUBLIC access, column grants and grant options.
     rows = db.execute(sa.text("""
         SELECT c.relname, row_security_active(c.oid), p,
@@ -97,13 +113,17 @@ def verify_runtime(db):
     """))
     actual = {}
     for table, active, privilege, any_access, full_access, grantable in rows:
-        if not active or grantable or any_access != full_access:
-            raise SetupError("RLS inactive or unexpected column or grant privileges.")
+        if not active:
+            raise SetupError("RLS inactive. Check table ownership and enable the reviewed RLS policies.")
+        if grantable or any_access != full_access:
+            raise SetupError("Unexpected column permissions or grant options. Review restricted grants.")
         actual.setdefault(table, set())
         if full_access:
             actual[table].add(privilege)
+    if actual.keys() != GRANTS.keys():
+        raise SetupError("Unexpected or missing HireLens tables. Review the schema and migrations.")
     if actual != GRANTS:
-        raise SetupError("Unexpected HireLens table permissions.")
+        raise SetupError("Unexpected HireLens table permissions. Compare grants with DEPLOYMENT.md.")
     _check_policies(db)
     if db.scalars(sa.select(database.revision.c.version)).all() != [len(database.UPGRADES)]:
         raise SetupError("Schema version mismatch. Review migrations before proceeding.")

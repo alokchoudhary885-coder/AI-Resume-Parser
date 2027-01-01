@@ -1,9 +1,12 @@
 """Mocked Supabase setup. Never connect to a provider or read real settings."""
 import getpass
+import socket
+import ssl
 from unittest.mock import MagicMock, Mock
 import warnings
 
 import pytest
+import sqlalchemy as sa
 import tomlkit
 
 import setup_supabase as setup
@@ -20,7 +23,6 @@ APP_PASSWORD = "fictional+@:/#?%25$ []!"
 def local(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "ROOT", tmp_path)
     monkeypatch.setattr(setup.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(database, "new_engine", Mock(side_effect=AssertionError))
     target = tmp_path / ".streamlit" / "secrets.toml"
     target.parent.mkdir()
     target.write_text('GROQ_API_KEY="offline1"\nGEMINI_API_KEY="offline2"\n'
@@ -66,6 +68,7 @@ def test_no_echo_fallback(local, monkeypatch):
 
 @pytest.fixture
 def mocked(local, monkeypatch):
+    monkeypatch.setattr(socket, "create_connection", MagicMock())
     password = Mock(side_effect=[URI, OWNER_PASSWORD, APP_PASSWORD])
     monkeypatch.setattr(getpass, "getpass", password)
     engine = MagicMock()
@@ -150,3 +153,124 @@ def test_runtime_only(local, mocked):
     supabase.verify_runtime.assert_called_once()
     with pytest.raises(setup.SetupError):
         setup.save_runtime(setup.connection_url(URI, OWNER_PASSWORD))
+
+
+def assert_private_failure(local, capsys, caplog, expected):
+    original = local.read_bytes()
+    assert setup.main() == 1
+    assert local.read_bytes() == original
+    captured = capsys.readouterr()
+    assert expected in captured.out
+    assert "No local connection saved" in captured.out
+    output = captured.out + captured.err + caplog.text
+    for private in (URI, OWNER_PASSWORD, APP_PASSWORD, "abcdefghijklmnopqrst", "pooler.supabase.com",
+                    "offline1", "offline2", "offline3", "offline4", "private-marker", "%2525"):
+        assert private not in output
+
+
+def test_invalid_uri_before_password(local, mocked, capsys, caplog):
+    getpass.getpass.side_effect = [URI.replace("[YOUR-PASSWORD]", OWNER_PASSWORD)]
+    assert_private_failure(local, capsys, caplog, "Invalid Session pooler URI")
+    getpass.getpass.assert_called_once()
+    socket.create_connection.assert_not_called()
+    database.new_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("problem, message", [
+    ("password", "Password encoding"), ("ca", "trusted CA bundle"),
+    ("sqlalchemy", "SQLAlchemy"), ("psycopg", "psycopg 3"),
+])
+def test_local_checks_before_network(local, mocked, monkeypatch, capsys, caplog, problem, message):
+    if problem == "password":
+        getpass.getpass.side_effect = [URI, APP_PASSWORD + "\n"]
+    elif problem == "ca":
+        (setup.ROOT / "private/supabase-ca.crt").write_text("private-marker")
+    elif problem == "sqlalchemy":
+        monkeypatch.setattr(sa, "__version__", "1.4")
+    else:
+        monkeypatch.setattr(setup.psycopg, "__version__", "2.9")
+    assert_private_failure(local, capsys, caplog, message)
+    socket.create_connection.assert_not_called()
+    database.new_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("error, message", [
+    (socket.gaierror, "DNS resolution"), (TimeoutError, "TCP connection"),
+    (ConnectionRefusedError, "TCP connection"),
+])
+def test_network_failure(local, mocked, capsys, caplog, error, message):
+    socket.create_connection.side_effect = error(URI + OWNER_PASSWORD)
+    assert_private_failure(local, capsys, caplog, message)
+    socket.create_connection.assert_called_once_with(("aws-0-test-region-1.pooler.supabase.com", 5432),
+                                                      timeout=5)
+    database.new_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("results, expected", [
+    ([0], "SELECT 1 failed"), ([1, False], "Unexpected database or role"),
+    ([1, True, False], "Migration login lacks CREATE"),
+])
+def test_session_checks_before_initialization(local, mocked, capsys, caplog, results, expected):
+    mocked.scalar.side_effect = results
+    assert_private_failure(local, capsys, caplog, expected)
+    supabase.initialize.assert_not_called()
+    assert getpass.getpass.call_count == 2
+
+
+@pytest.mark.parametrize("cause, expected", [
+    (ssl.SSLCertVerificationError("private-marker"), "TLS certificate"),
+    (setup.psycopg.OperationalError("server certificate does not match private-marker"), "TLS certificate"),
+    (setup.psycopg.OperationalError("password authentication failed " + URI), "project database password"),
+    (setup.psycopg.OperationalError("Tenant or user not found " + URI), "project or login"),
+    (setup.psycopg.errors.InvalidPassword(OWNER_PASSWORD + "?sslmode=verify-full"), "PostgreSQL authentication"),
+    (setup.psycopg.errors.InsufficientPrivilege(APP_PASSWORD), "Migration permission"),
+    (setup.psycopg.errors.UndefinedTable("private-marker"), "Schema objects"),
+    (setup.psycopg.errors.TooManyConnections(URI), "Pooler unavailable"),
+    (TypeError("unexpected keyword argument 'prepare_threshold' " + URI), "SQLAlchemy"),
+    (RuntimeError("offline1 private-marker"), "PostgreSQL session"),
+])
+def test_wrapped_driver_error(local, mocked, capsys, caplog, cause, expected):
+    engine = database.new_engine.return_value
+    engine.begin.side_effect = sa.exc.OperationalError("private-marker", [APP_PASSWORD], cause)
+    assert_private_failure(local, capsys, caplog, expected)
+    engine.dispose.assert_called_once()
+    supabase.initialize.assert_not_called()
+
+
+def test_actual_dialect_hidden_password_and_tls(local, monkeypatch, capsys, caplog):
+    # Exercise the installed SQLAlchemy dialect right up to the mocked psycopg boundary.
+    monkeypatch.setattr(socket, "create_connection", MagicMock())
+    monkeypatch.setattr(getpass, "getpass", Mock(side_effect=[RUNTIME, APP_PASSWORD]))
+    connect = Mock(side_effect=setup.psycopg.OperationalError("password authentication failed " + APP_PASSWORD))
+    monkeypatch.setattr(setup.psycopg, "connect", connect)
+    assert_private_failure(local, capsys, caplog, "separate hirelens_app password")
+    connect.assert_called_once()
+    options = connect.call_args.kwargs
+    assert options["password"] == APP_PASSWORD
+    assert options["sslmode"] == "verify-full"
+    assert options["sslrootcert"] == setup.certifi.where()
+    assert options["prepare_threshold"] is None and options["connect_timeout"] == 10
+
+
+@pytest.mark.parametrize("row, expected", [
+    (None, "Missing restricted"), ((False, True, False, False, False), "LOGIN"),
+    ((True, False, False, False, False), "CONNECT"), ((True, True, True, False, False), "RLS bypass"),
+    ((True, True, False, True, False), "memberships"), ((True, True, False, False, True), "CREATE"),
+])
+def test_restricted_role_diagnostics(row, expected):
+    db = MagicMock()
+    db.execute.return_value.one_or_none.return_value = row
+    with pytest.raises(setup.SetupError, match=expected):
+        supabase.check_role(db)
+
+
+@pytest.mark.parametrize("checks, expected", [
+    ([True], "schema missing"), ([False, False], "sequence missing"),
+    ([False, True, False], "schema and sequence"), ([False, True, True], "missing HireLens tables"),
+])
+def test_runtime_schema_diagnostics(checks, expected):
+    db = MagicMock()
+    db.execute.return_value.one_or_none.return_value = (True, True, False, False, False)
+    db.scalar.side_effect = checks
+    with pytest.raises(setup.SetupError, match=expected):
+        supabase.verify_runtime(db)

@@ -26,6 +26,21 @@ Stop Streamlit. Check the project reference in **hirelens-ai** and keep the free
 5. Review the plan below. Press Enter to stop at a confirmation. Only type **INITIALIZE** after checking the target. Only type **SAVE** after the runtime checks pass and you intend to switch local storage. This replaces the top-level `DATABASE_URL` in `.streamlit/secrets.toml`, preserving Groq, Gemini, Google OAuth and other settings. The file contains an encoded, recoverable password. The writer checks Git ignore rules and applies current-user permissions on Windows before atomic replacement. It leaves `.env` unchanged.
 6. Restart HireLens locally. Test with two approved accounts and fictional records only. Each account should see only its own jobs and history. To return to local SQLite, stop the app, remove only the local `DATABASE_URL` entry, ensure no other database URL is set, and restart in local mode with the localhost callback. Existing SQLite records remain separate.
 
+### Local setup diagnostics
+
+Retry with the same interactive PowerShell command from step 3. The script reports a fixed message for the failed check and suppresses raw driver errors. Share only the name of the failed check if you need help. Keep the URI, project details, credentials, secrets file and screenshots private.
+
+| Check | What to do |
+| --- | --- |
+| Session pooler URI | Copy the Session pooler template again. Keep the project suffix and placeholder. Check port 5432, the database name and the SSL option in step 4. |
+| Password encoding | Enter the original characters at the hidden prompt, including literal percent signs. Setup checks that the encoded URL decodes to the same password. It cannot tell whether you typed an already encoded value. |
+| SQLAlchemy or psycopg | Use the project's Python 3.14 environment. Restore the pinned packages with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. |
+| CA file or TLS | Check read access and PEM format for the optional CA in step 4. A local CA file overrides certifi. A successful file check only confirms that CA certificates loaded. PostgreSQL checks the server certificate chain and hostname with [verify-full](https://www.postgresql.org/docs/current/libpq-ssl.html). Check the pooler hostname, system clock and trusted issuer. Keep verification enabled. |
+| DNS or TCP | The socket check resolves the pooler and tries port 5432 with a five-second timeout per address. It sends no credentials. For DNS failures check the template, resolver and VPN. For TCP failures check project status, outbound firewall rules and Supabase network restrictions. |
+| Authentication or pooler login | Check that the project, region and role belong together. Use the project database password for the migration login and the separate role password for the application login. API keys cannot authenticate these logins. |
+| Role, grants or schema | Review Database Roles and the checks below. A missing schema requires first-time setup with the migration login. For an existing schema, review versions, objects, grants and RLS before retrying. Preserve the schema and its data. |
+| Local save | Check TOML syntax privately, Git ignore rules and local file permissions. If initialization already committed, rerun verification without recreating the schema. |
+
 ### Migration and permission checks
 
 - The setup uses `SELECT 1` and checks the actual TLS session and database identity. The migration login stays in memory. To check a previously initialized target with only the application login, substitute `hirelens_app` for the `postgres` username prefix while keeping the same project suffix and URI placeholder.

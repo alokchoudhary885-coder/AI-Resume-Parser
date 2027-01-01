@@ -12,7 +12,9 @@ From the repository root in an interactive PowerShell terminal with Git and the 
 .\.venv\Scripts\python.exe setup_supabase.py
 ```
 
-Paste the **Session pooler** URI template for the correct project, with its password placeholder intact. Enter the raw database password and the separate application password at the hidden prompts. The script checks TLS, identity, permissions and connectivity. **INITIALIZE** creates the two schema revisions and owner RLS only in a new namespace. Existing schemas get read-only checks. **SAVE** switches the local app to PostgreSQL using only the restricted login in ignored Streamlit secrets. Enter skips each confirmation. Restart the dashboard and use fictional records only. SQLite stays on disk. There is no data transfer, deployment or billing step.
+Paste the **Session pooler** URI template for the correct project, with its password placeholder intact. Enter the raw database password and the separate application password at the hidden prompts. Setup validates the template before asking for a password. It checks password encoding, drivers, the CA file, DNS and TCP port 5432, then verifies TLS with `verify-full`, authentication, permissions and schema state. If a check fails, follow the [setup diagnostics](DEPLOYMENT.md#local-setup-diagnostics) and retry. Keep credentials and connection details private.
+
+**INITIALIZE** creates the two schema revisions and owner RLS only in a new namespace. Existing schemas get read-only checks. **SAVE** switches the local app to PostgreSQL using only the restricted login in ignored Streamlit secrets. Enter skips each confirmation. Restart the dashboard and use fictional records only. SQLite stays on disk. There is no data transfer, deployment or billing step.
 
 ## Parts 16 and 17 · Storage and deployment
 
