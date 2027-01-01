@@ -13,7 +13,7 @@ import sqlalchemy as sa
 import streamlit as st
 
 import migrate
-from services import access, database, jobs
+from services import access, database, jobs, supabase
 from ui import workspace
 
 
@@ -148,6 +148,60 @@ def postgres(tmp_path, monkeypatch):
         target.dispose()
         database._ready.cache_clear()
         run("pg_ctl", "-m", "fast", "-w", "stop")
+
+
+def test_supabase_initialization(postgres, monkeypatch):
+    target, raw = postgres
+    secret = secrets.token_hex(24)
+    with target.begin() as db:
+        db.execute(sa.text("SET LOCAL search_path = pg_catalog"))
+        assert supabase.needs_schema(db)
+        with pytest.raises(supabase.SetupError):
+            supabase.check_role(db)
+        # Local disposable cluster only, with a generated test password.
+        db.execute(sa.text(f"CREATE ROLE hirelens_app LOGIN PASSWORD '{secret}'"))
+    with target.connect() as db:
+        supabase.initialize(db)
+        db.rollback()
+    with target.begin() as db:
+        db.execute(sa.text("SET LOCAL search_path = pg_catalog"))
+        assert supabase.needs_schema(db)
+        supabase.initialize(db)
+        assert not supabase.needs_schema(db)
+    with pytest.raises(sa.exc.ProgrammingError), target.begin() as db:
+        supabase.initialize(db)
+    url = database.postgres_url(raw, production=False).set(username="hirelens_app", password=secret)
+    runtime = database.new_engine(url)
+    try:
+        with runtime.begin() as db:
+            db.execute(sa.text("SET TRANSACTION READ ONLY"))
+            db.execute(sa.text("SET LOCAL search_path = pg_catalog"))
+            supabase.verify_runtime(db)
+        monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+        make_history()
+        switch(monkeypatch, "other")
+        jobs.create("Other", "Test")
+        with jobs._database() as (db, _):
+            # Intentionally omit all application-side filters to exercise RLS.
+            assert db.scalars(sa.select(database.accounts.c.owner)).all() == ["other"]
+            assert db.scalars(sa.select(database.jobs.c.owner)).all() == ["other"]
+            assert not db.scalars(sa.select(database.history.c.owner)).all()
+        with pytest.raises(sa.exc.ProgrammingError), runtime.begin() as db:
+            db.execute(database.accounts.insert().values(owner="forbidden"))
+        with target.begin() as db:
+            db.execute(sa.text("CREATE POLICY extra ON hirelens.jobs USING (true)"))
+        with pytest.raises(supabase.SetupError, match="policies"), runtime.begin() as db:
+            supabase.verify_runtime(db)
+        with target.begin() as db:
+            db.execute(sa.text("GRANT TRUNCATE ON hirelens.jobs TO hirelens_app"))
+        with pytest.raises(supabase.SetupError, match="permissions"), runtime.begin() as db:
+            supabase.verify_runtime(db)
+        with target.begin() as db:
+            db.execute(sa.text("ALTER ROLE hirelens_app BYPASSRLS"))
+        with pytest.raises(supabase.SetupError, match="dedicated"), runtime.begin() as db:
+            supabase.verify_runtime(db)
+    finally:
+        runtime.dispose()
 
 
 def test_postgresql_roundtrip(postgres, monkeypatch):

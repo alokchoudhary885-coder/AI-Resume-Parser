@@ -85,11 +85,13 @@ def _upgrade_history(db):
 UPGRADES = (_upgrade_jobs, _upgrade_history)
 
 
-def upgrade(db):
+def upgrade(db, *, require_new_schema=False):
     """Run under a single writer lock, including legacy SQLite adoption."""
     if db.dialect.name == "postgresql":
         db.execute(sa.text("SELECT pg_advisory_xact_lock(48163742)"))
-        db.execute(sa.schema.CreateSchema(SCHEMA, if_not_exists=True))
+        db.execute(sa.schema.CreateSchema(SCHEMA, if_not_exists=not require_new_schema))
+    elif require_new_schema:
+        raise StorageError("First-time schema setup requires PostgreSQL.")
     else:
         db.exec_driver_sql("BEGIN IMMEDIATE")
     revision.create(db, checkfirst=True)

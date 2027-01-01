@@ -25,6 +25,10 @@ def _database():
         raise access.AccessDenied("Sign in with an approved HR account.")
     try:
         with database.engine_for(DATABASE).begin() as db:
+            if db.dialect.name == "postgresql":
+                # Transaction-local so a pooled connection never retains this identity.
+                db.execute(sa.text("SELECT set_config('hirelens.owner', :owner, true)"),
+                           {"owner": owner})
             yield db, owner
     except (sa.exc.SQLAlchemyError, OSError, database.StorageError, ValueError, KeyError, TypeError):
         raise JobError("Database unavailable. Check configuration, permissions and migrations.") from None

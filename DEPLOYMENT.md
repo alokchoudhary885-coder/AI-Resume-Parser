@@ -10,21 +10,35 @@ This is a manual runbook. Start with an empty database and fictional test users.
 
 ## 2. Connect and initialize PostgreSQL
 
-Open **Connect** in the Supabase project and choose **Session pooler**. Copy the PostgreSQL URI privately. Use the exact pooler host, username including the project reference and port 5432. The [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) covers IPv4 session pooling and direct IPv6 connections. Use the database password, percent-encoding special characters in the password component locally. Never use an online encoder.
+### Part 18.1 local setup
 
-The URL has this shape, with placeholders only.
+Stop Streamlit. Check the project reference in **hirelens-ai** and keep the free plan. Work from the Git checkout with the Python 3.14 virtual environment and runtime requirements installed. This section ends at local validation. Leave data transfer, deployment and billing untouched.
 
-```text
-postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=verify-full
-```
-
-HireLens requires [verified TLS](https://www.postgresql.org/docs/17/libpq-ssl.html) for hosted and non-loopback connections. System roots are the default. If the endpoint requires a provider CA, obtain it from the provider and specify a trusted CA file using `&sslrootcert=/absolute/path/to/ca.crt` on the host. Check that the selected endpoint has a verifiable certificate before deployment. Do not downgrade TLS. Only `sslmode` and `sslrootcert` query options are supported.
-
-From a **clean local checkout** with no overriding Streamlit secrets, create a virtual environment with Python 3.14 and install the runtime requirements. For this one-time operator step enter the migration owner's URL at the masked prompt. It must be able to create a schema and tables. Check the project reference first.
+1. In [Database Roles](https://supabase.com/dashboard/project/_/database/roles), create a dedicated `hirelens_app` login with a unique strong password. Keep all memberships, admin, database creation, role creation, replication and RLS bypass privileges off. Store both passwords separately in a password manager. Setup checks the login and never issues SQL containing passwords.
+2. Open **Connect**, choose **Session pooler** and **URI**, and copy the unmodified template. Expect a project-qualified `postgres` username, an AWS pooler hostname ending in `.pooler.supabase.com`, port 5432 and database `postgres`. Leave `[YOUR-PASSWORD]` or `[YOUR-DATABASE-PASSWORD]` in place. See the [Supabase pooler guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
+3. Run the following in interactive PowerShell. Do not use command-line credentials, pasted SQL, input redirection, terminal recording or an online encoder.
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe setup_supabase.py
+```
+
+4. Paste the URI into the masked prompt. Enter the raw project database password at the next prompt, then the separate application password. The script encodes special characters once. It accepts an omitted SSL mode or `?sslmode=verify-full` only. It uses verified TLS with the installed certifi CA bundle by default. If the pooler needs the [Supabase CA](https://supabase.com/docs/guides/platform/ssl-enforcement), download the trusted certificate from Database Settings to `private/supabase-ca.crt` and retry. This file overrides the default bundle. Never weaken TLS. Keep the local CA path out of hosted configuration.
+5. Review the plan below. Press Enter to stop at a confirmation. Only type **INITIALIZE** after checking the target. Only type **SAVE** after the runtime checks pass and you intend to switch local storage. This replaces the top-level `DATABASE_URL` in `.streamlit/secrets.toml`, preserving Groq, Gemini, Google OAuth and other settings. The file contains an encoded, recoverable password. The writer checks Git ignore rules and applies current-user permissions on Windows before atomic replacement. It leaves `.env` unchanged.
+6. Restart HireLens locally. Test with two approved accounts and fictional records only. Each account should see only its own jobs and history. To return to local SQLite, stop the app, remove only the local `DATABASE_URL` entry, ensure no other database URL is set, and restart in local mode with the localhost callback. Existing SQLite records remain separate.
+
+### Migration and permission checks
+
+- The setup uses `SELECT 1` and checks the actual TLS session and database identity. The migration login stays in memory. To check a previously initialized target with only the application login, substitute `hirelens_app` for the `postgres` username prefix while keeping the same project suffix and URI placeholder.
+- With no `hirelens` schema, the confirmed transaction takes the existing migration lock, creates a new namespace, applies v1 (schema version, accounts and jobs) and v2 (analysis history), then installs grants and RLS. Creation fails if the namespace already exists. An error in this transaction rolls it back. No SQLite source is opened. There is no import, deletion or replacement of tables.
+- The login has schema usage, usage on the jobs ID sequence, read-only schema version access, select/insert on accounts, select/insert/update/delete on jobs and select/insert/delete on history. The setup checks effective privileges, role attributes, active RLS and the expected policies. Keep `hirelens` out of exposed API schemas.
+- Each job transaction sets `hirelens.owner` locally to the verified Google subject. Policies require a matching owner for reads and writes. The version row has a separate read policy. A trusted server controls this value. Anyone with the login can set it, so never distribute the login to HR users. Supabase Auth tokens are unnecessary.
+- A successful initialization is committed before the independent runtime check. If that check or the file write fails, keep the schema and retry after reviewing the problem. Existing schemas always get read-only checks. Unexpected versions, permissions or policies require operator review. Do not drop tables or disable RLS to retry.
+
+### Future upgrades only
+
+Skip this section for Part 18.1. Before future changes, back up and test recovery. Review pending versions in `services/database.py`, grants and RLS, including the setup verifier. Use a separate clean checkout without any overriding Streamlit secrets. Supply the verified, correctly encoded migration-owner URI only at the hidden prompt. The generic upgrade command handles schema versions alone. Review and apply any new policies and grants separately before checking with the app login.
+
+```powershell
 $env:APP_ENV = "production"
 $secure = Read-Host "Migration owner URL" -AsSecureString
 try {
@@ -35,22 +49,6 @@ try {
     $secure.Dispose()
 }
 ```
-
-Expect **PostgreSQL schema is current**. The command applies pending versions transactionally. Never run it against an unrelated database. Back up before every future upgrade. The running app checks the version and has no need for DDL privileges.
-
-Create a dedicated login role named `hirelens_app` with a strong private password in the database role manager. Do not grant administrator privileges, role memberships or bypass privileges. As the database owner run the following grants in SQL Editor, including after future schema changes.
-
-```sql
-REVOKE ALL ON SCHEMA hirelens FROM PUBLIC;
-GRANT USAGE ON SCHEMA hirelens TO hirelens_app;
-GRANT SELECT ON hirelens.schema_version TO hirelens_app;
-GRANT SELECT, INSERT ON hirelens.hr_accounts TO hirelens_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON hirelens.jobs TO hirelens_app;
-GRANT SELECT, INSERT, DELETE ON hirelens.analysis_history TO hirelens_app;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA hirelens TO hirelens_app;
-```
-
-Build the **runtime URL** using the new role's password and `hirelens_app.PROJECT_REF` for the session pooler username. Keep the migration owner's URL out of Streamlit. The application enforces account isolation using verified Google subjects. The database login has access across those accounts, so never distribute it to HR users.
 
 ### Optional data transfer after separate approval
 

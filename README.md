@@ -2,12 +2,24 @@
 
 HireLens AI is a Streamlit workspace for comparing resumes against a job description. Review documented coverage, inspect evidence and manually shortlist candidates. A coverage rating never makes a hiring decision.
 
+## Part 18.1 · Connect locally to Supabase
+
+For a new project, stop Streamlit and create a dedicated **hirelens_app** login in Supabase Database Roles. Use a unique password and no memberships or elevated rights. Keep the **hirelens** schema out of the Data API. See the [setup and migration plan](DEPLOYMENT.md#2-connect-and-initialize-postgresql) before continuing.
+
+From the repository root in an interactive PowerShell terminal with Git and the Python 3.14 environment installed, run
+
+```powershell
+.\.venv\Scripts\python.exe setup_supabase.py
+```
+
+Paste the **Session pooler** URI template for the correct project, with its password placeholder intact. Enter the raw database password and the separate application password at the hidden prompts. The script checks TLS, identity, permissions and connectivity. **INITIALIZE** creates the two schema revisions and owner RLS only in a new namespace. Existing schemas get read-only checks. **SAVE** switches the local app to PostgreSQL using only the restricted login in ignored Streamlit secrets. Enter skips each confirmation. Restart the dashboard and use fictional records only. SQLite stays on disk. There is no data transfer, deployment or billing step.
+
 ## Parts 16 and 17 · Storage and deployment
 
 See [deployment instructions](DEPLOYMENT.md), [production readiness](PRODUCTION_READINESS.md) and [verification results](TESTING.md). Use Python 3.14 for the tested environment. Install `requirements-dev.txt` for pytest.
 
 - Local development uses `APP_ENV=local` with an empty `DATABASE_URL` and upgrades SQLite in place on first database access. Back up existing databases first. No user data is sent to PostgreSQL automatically.
-- For managed PostgreSQL, configure a verified TLS `DATABASE_URL` and run `python -m migrate upgrade` with a separate migration owner before launching. Use the restricted database role in the app. Production mode or a hosted HTTPS OAuth callback requires PostgreSQL. Missing or invalid settings block storage. There is no SQLite fallback.
+- Use the setup above for first-time Supabase initialization. For future managed PostgreSQL upgrades, use a separate migration owner and review grants and RLS. Production mode or a hosted HTTPS OAuth callback requires PostgreSQL. Missing or invalid settings block storage. There is no SQLite fallback.
 - `python -m migrate copy PATH --dry-run` checks a read-only offline SQLite snapshot. See the deployment guide for approval, empty-target checks, recovery and explicit import.
 - Replacing a saved analysis archives the previous results, evidence, job description and manual shortlist. **Manage Jobs > Analysis history** lets the owner download a snapshot and confirm purging archived versions older than `HISTORY_RETENTION_DAYS` (default 90). Purging is manual. Confirmed job deletion also deletes that job's history. The owner's Google subject remains in the HR account table.
 - The hosted template is `.streamlit/secrets.toml.example`. The local template is `.streamlit/secrets.example.toml`. Never commit filled templates, private documents or database backups.
